@@ -147,3 +147,31 @@ No build step exists yet — `app.html` is the whole app.
 3. Create a password (＋ New password), choose its policy, save.
 4. The practice stage is a placeholder in this recovery (M2 pending); the daily card and
    "Start practice" button are disabled. Use disposable test passwords only.
+
+---
+
+## Addendum — native Swift app added 2026-12-18
+
+The owner supplied a self-contained install script for a **native AppKit/Swift**
+Passdrill app, now kept at `native/install.sh` (the same script that was run; it
+embeds `main.swift`, `Info.plist` and an entitlements plist and builds with
+`swiftc` + `codesign` ad-hoc). Running it installed **`~/Applications/Passdrill.app`**
+(bundle id `com.sollama123.passdrill`, version 1.0.0, ad-hoc signed, sandboxed) and
+launched it. Existing copies would be moved to `~/.Trash`.
+
+This native app is a **different implementation** from `app.html` above and not a
+recovery from the transcript:
+
+- It lives in its own window (760×650, dark AppKit UI), generates a password with
+  `SecRandomCopyBytes` (5 policy presets, 10–32 chars, entropy estimate), offers
+  Copy (host-only pasteboard, clears after 20 s) and Reveal.
+- Training is in-memory only: type the password correctly **twice while visible**,
+  then **three times from memory** (5 progress dots); revealing or copying during
+  the memory phase resets its progress; completing the training erases the password
+  ("Password forgotten · No history saved"). `⌘L` / "Forget now" wipes it at any
+  time; leaving the app shows a privacy cover.
+- It does **not** persist passwords, does not have vaults, master passphrase, streaks
+  or spaced repetition — those exist only in the `app.html` implementation. The two
+  are separate apps sharing a name.
+
+Build + install (from this folder): `bash native/install.sh`.
