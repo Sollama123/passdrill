@@ -1,0 +1,14 @@
+{
+  "name": "Passdrill",
+  "version": "1.0.0",
+  "date": "2026-09-12",
+  "url": "https://sollama123.github.io/passdrill/",
+  "download": "https://github.com/Sollama123/passdrill/releases/download/v1.0.0/Passdrill.zip",
+  "notes": [
+    "Local-only encrypted password vault.",
+    "Cryptographically secure password generation.",
+    "Scheduled typing practice with seven mastery stages.",
+    "Daily practice sessions and streak tracking.",
+    "Native macOS application."
+  ]
+}
