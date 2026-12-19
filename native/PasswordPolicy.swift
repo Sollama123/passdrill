@@ -278,3 +278,28 @@ enum StrengthLevel: Int, CaseIterable {
     /// 0...1 position on the 8-step bar.
     var fraction: Double { Double(rawValue + 1) / Double(StrengthLevel.allCases.count) }
 }
+
+// MARK: - User-supplied passwords
+
+/// Validation for a password the user types in to practice. The text is only
+/// ever held in memory by the view; it is never persisted by this type.
+enum CustomPassword {
+    static let maxLength = 128
+
+    static func validationMessage(for text: String) -> String? {
+        if text.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "Enter the password you want to practice."
+        }
+        if text.unicodeScalars.contains(where: { $0.value < 32 || $0.value > 126 }) {
+            return "Use printable ASCII characters only (letters, numbers, symbols and spaces)."
+        }
+        if text.utf8.count > maxLength {
+            return "Use 128 characters or fewer."
+        }
+        return nil
+    }
+
+    static func bytes(for text: String) -> [UInt8] {
+        Array(text.utf8)
+    }
+}

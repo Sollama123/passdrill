@@ -263,3 +263,66 @@ to `~/.Trash`, installs with `ditto`, opens). Build alone: `./native/build.sh`.
 - Ad-hoc signed only (no Developer ID / notarization); distribution to other Macs needs
   proper signing and notarization. No GitHub release asset was uploaded; the `download`
   URL in `version.json` keeps the repository's existing v1.x pattern.
+
+---
+
+## Addendum — Passdrill 1.1.1 (2026-12-18): use your own password
+
+### What changed
+
+- The generator card has a new **"Use my own password…"** button. It opens a secure
+  entry overlay (`NSSecureTextField`) where a password can be typed or pasted.
+- Validation (in `PasswordPolicy.swift`, `CustomPassword`): any non-empty printable ASCII
+  text (code points 32–126; letters, digits, symbols and spaces) up to **128
+  characters**. Leading/trailing spaces are preserved as part of the password.
+  Messages: `Enter the password you want to practice.`,
+  `Use printable ASCII characters only (letters, numbers, symbols and spaces).`,
+  `Use 128 characters or fewer.`
+- **Start practicing** (or Return in the field) installs the own password as the active
+  password with the current training goals/options, exactly like a generated one
+  (`installActivePassword(bytes:policy:focus:)` is now shared by both paths;
+  `activePolicy = nil` for own passwords). Generator settings are untouched, and
+  Generate/Reroll afterwards returns to generated passwords as before.
+- Replacement respects confirm-before-replacing: if the current password has been
+  practiced or copied, the existing confirmation overlay is brought above the entry
+  overlay. Cancel returns to the entry field with the typed text intact; Replace installs
+  the own password. An unpracticed/unused password is replaced immediately.
+- Escape (or Cancel) closes the entry, clears the field and returns focus to typing.
+  Return/Escape inside the secure field are routed through the text-field delegate.
+- Privacy: the entry is never written to `UserDefaults` or disk and never logged. The
+  secure field, message and overlay are cleared/hidden on submit, cancel, Escape,
+  replacement, window close/terminate and inside `scrubSecrets()`/`wipeSecretState()`.
+  The privacy cover is re-ordered above all overlays when the app resigns active.
+  The practice typing input remains a custom `NSTextView` that rejects
+  paste/drop/copy/cut/context menus; `NSSecureTextField` is used only for this one-time
+  entry overlay (the static test now scopes its no-secure-field assertion to the typing
+  input section).
+- Password display accessibility labels were changed from "Generated password…" to
+  "Password, visible/hidden". Version bumped to **1.1.1** in `Info.plist` and
+  `version.json`.
+
+### Verification on the final 1.1.1 build
+
+- **Logic/static suite — 48/48 passed** (`LOGIC SUMMARY passed=48 failed=0`), adding
+  `custom 1–3` (empty/whitespace rejection, printable ASCII + 128 limit + space
+  preservation, memory-only/scrubbed/confirmation static checks).
+- **Automated UI harness — 222/222 checks passed** (`UITEST SUMMARY passed=222 failed=0`,
+  exit 0), adding `custom 1–12`: overlay open/clear, secure field first responder,
+  validation messages, own-password install (spaces included), no clipboard copy,
+  visible+memory completion and auto-forget, confirmation flow with Cancel/Replace and
+  z-ordering, unpracticed immediate replacement, Escape cancel, generate-after-own,
+  privacy-cover ordering, close-window scrubbing, UserDefaults absence of own passwords,
+  and Return/Escape via the field delegate.
+- **Build/signing:** `codesign --verify --strict` passes; sandbox-only entitlement;
+  version 1.1.1, minimum macOS 12.0; installed to `~/Applications/Passdrill.app` and
+  launched.
+
+### Known limits (in addition to 1.1.0)
+
+- Own passwords are restricted to printable ASCII (32–126) so the byte-based training
+  engine and character counts stay exact; Unicode passwords and tabs/newlines are
+  rejected with a clear message.
+- The secure entry field deliberately allows normal paste so a password can be brought
+  in from a password manager; the practice typing field still rejects all paste/drop.
+- As with generated passwords, clipboard clearing and in-memory scrubbing are
+  best-effort; Passdrill cannot control clipboard managers or forensic copies.

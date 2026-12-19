@@ -428,6 +428,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     private var passwordCopied = false
     private var completionVisible = false
     private var pendingReplacement = false
+    private var pendingReplacementIsCustom = false
 
     private var visibleGoal = 5
     private var memoryGoal = 10
@@ -488,6 +489,12 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     private var generatorMessageLabel: NSTextField!
     private var generateButton: NSButton!
     private var rerollButton: NSButton!
+    private var useOwnPasswordButton: NSButton!
+
+    // Custom password entry
+    private var customEntryOverlay: NSView!
+    private var customPasswordField: NSSecureTextField!
+    private var customPasswordMessageLabel: NSTextField!
 
     // Training
     private var difficultyPicker: NSPopUpButton!
@@ -944,6 +951,58 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             confirmMessage.widthAnchor.constraint(equalTo: confirmStack.widthAnchor),
             confirmTitle.widthAnchor.constraint(equalTo: confirmStack.widthAnchor)
         ])
+
+        buildCustomEntryOverlay()
+    }
+
+    private func buildCustomEntryOverlay() {
+        customEntryOverlay = NSView()
+        customEntryOverlay.translatesAutoresizingMaskIntoConstraints = false
+        customEntryOverlay.wantsLayer = true
+        customEntryOverlay.layer?.backgroundColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.62).cgColor
+        customEntryOverlay.isHidden = true
+        root.addSubview(customEntryOverlay)
+
+        let title = makeLabel("Use your own password", size: 18, weight: .bold, color: Palette.text, wrap: true)
+        let message = makeLabel(
+            "Type or paste a password you want to remember. It stays in memory only — it is never saved, logged or sent anywhere, and it is erased when you forget it, finish practicing, replace it or close Passdrill.",
+            size: 12.5, color: Palette.muted, wrap: true
+        )
+        customPasswordField = NSSecureTextField()
+        customPasswordField.translatesAutoresizingMaskIntoConstraints = false
+        customPasswordField.placeholderString = "Your password"
+        customPasswordField.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        customPasswordField.controlSize = .regular
+        customPasswordField.target = self
+        customPasswordField.action = #selector(customPasswordSubmitted(_:))
+        customPasswordField.delegate = self
+        customPasswordField.setAccessibilityLabel("Password to practice")
+        customPasswordMessageLabel = makeLabel("", size: 12, weight: .medium, color: Palette.error, wrap: true)
+        let hint = makeLabel(
+            "Printable ASCII characters only (letters, numbers, symbols and spaces), up to 128 characters. Masked while you type.",
+            size: 10.5, color: Palette.subtle, wrap: true
+        )
+        let startButton = makeButton("Start practicing", target: self, action: #selector(customPasswordSubmitted(_:)), primary: true)
+        let cancelButton = makeButton("Cancel", target: self, action: #selector(cancelCustomPasswordEntry(_:)))
+        let buttons = makeStack([startButton, cancelButton], vertical: false, spacing: 10)
+        let stack = makeStack([title, message, customPasswordField, hint, customPasswordMessageLabel, buttons], vertical: true, spacing: 10, alignment: .leading)
+        let card = makeCard(stack, padding: 22)
+        customEntryOverlay.addSubview(card)
+        NSLayoutConstraint.activate([
+            customEntryOverlay.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            customEntryOverlay.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            customEntryOverlay.topAnchor.constraint(equalTo: root.topAnchor),
+            customEntryOverlay.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            card.centerXAnchor.constraint(equalTo: customEntryOverlay.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: customEntryOverlay.centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: 460),
+            title.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            message.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            hint.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            customPasswordMessageLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            customPasswordField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            customPasswordField.heightAnchor.constraint(greaterThanOrEqualToConstant: 26)
+        ])
     }
 
     private func buildGeneratorCard() -> CardView {
@@ -1097,6 +1156,13 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let buttonRow = makeStack([generateButton, rerollButton, makeSpacer()], vertical: false, spacing: 8)
         stack.addArrangedSubview(buttonRow)
         buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        useOwnPasswordButton = makeButton("Use my own password…", target: self, action: #selector(showOwnPasswordEntry(_:)))
+        useOwnPasswordButton.toolTip = "Practice a password you type yourself — kept in memory only, never saved"
+        useOwnPasswordButton.setAccessibilityLabel("Use my own password")
+        let ownRow = makeStack([useOwnPasswordButton, makeSpacer()], vertical: false, spacing: 0)
+        stack.addArrangedSubview(ownRow)
+        ownRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let resetButton = makeButton("Reset generator settings", target: self, action: #selector(resetGeneratorSettings(_:)), small: true)
         resetButton.toolTip = "Restore generator defaults (⌘0)"
@@ -1932,7 +1998,9 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
     func controlTextDidChange(_ obj: Notification) {
         guard let field = obj.object as? NSTextField else { return }
-        if field === lengthField {
+        if field === customPasswordField {
+            customPasswordMessageLabel?.stringValue = ""
+        } else if field === lengthField {
             let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if let value = Int(text), (6...64).contains(value), value != currentPolicy.length {
                 applyLength(value)
@@ -1969,6 +2037,10 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard let field = control as? NSTextField else { return false }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if field === customPasswordField {
+                customPasswordSubmitted(nil)
+                return true
+            }
             if field === lengthField {
                 commitLengthField()
             } else if field === customSymbolsField {
@@ -1982,6 +2054,10 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if field === customPasswordField {
+                cancelCustomPasswordEntry(nil)
+                return true
+            }
             if field === lengthField {
                 lengthField.stringValue = "\(currentPolicy.length)"
             } else if field === customSymbolsField {
@@ -2112,15 +2188,17 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let practicedOrCopied = sessionActive && (engine.totalAttempts > 0 || passwordCopied)
         if practicedOrCopied && settings.training.confirmBeforeReplacing {
             pendingReplacement = true
+            pendingReplacementIsCustom = false
             showConfirmOverlay()
             return
         }
         pendingReplacement = false
+        pendingReplacementIsCustom = false
         performGeneration(focus: true)
     }
 
     /// Validate → generate securely → keep the old password if anything fails →
-    /// otherwise clear the old state, install the new password, reset counters.
+    /// otherwise install the new password and reset counters.
     private func performGeneration(focus: Bool) {
         refreshPolicyFromFields()
         if let message = currentPolicy.validationMessage {
@@ -2138,13 +2216,18 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             generatorMessageLabel.isHidden = false
             return   // old password and practice state stay untouched
         }
+        installActivePassword(bytes: bytes, policy: currentPolicy, focus: focus)
+    }
 
-        // The new password exists. Clear the previous secret and its session.
+    /// Installs a generated or user-supplied password as the active session.
+    /// The caller must have validated `bytes`; the previous secret is scrubbed.
+    private func installActivePassword(bytes: [UInt8], policy: PasswordPolicy?, focus: Bool) {
+        hideCustomPasswordEntry(focusTyping: false)
         scrubSecrets()
         hideConfirmOverlay()
 
         activePassword = bytes
-        activePolicy = currentPolicy
+        activePolicy = policy
         passwordGeneration &+= 1
         engine.updateGoals(currentGoals())
         engine.options = settings.training
@@ -2201,6 +2284,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         typingContainer?.textView.clearSilently()
         typingContainer?.placeholderLabel.isHidden = false
         typingContainer?.textView.undoManager?.removeAllActions()
+        customPasswordField?.stringValue = ""
+        customPasswordMessageLabel?.stringValue = ""
         passwordField?.attributedStringValue = NSAttributedString(string: "—", attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .regular),
             .foregroundColor: Palette.subtle
@@ -2214,6 +2299,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     /// Manual Forget, Finish, and app-level scrubbing all go through this.
     private func wipeSecretState() {
         scrubSecrets()
+        hideCustomPasswordEntry(focusTyping: false)
+        hideConfirmOverlay()
         sessionActive = false
         passwordVisible = false
         passwordCopied = false
@@ -2302,7 +2389,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         }
 
         passwordField.attributedStringValue = result
-        passwordField.setAccessibilityLabel(passwordVisible ? "Generated password, visible" : "Generated password, hidden")
+        passwordField.setAccessibilityLabel(passwordVisible ? "Password, visible" : "Password, hidden")
     }
 
     @objc private func showDisplayMenu(_ sender: Any?) {
@@ -2494,6 +2581,10 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             cancelReplacePressed(nil)
             return
         }
+        if customEntryOverlay != nil && !customEntryOverlay.isHidden {
+            cancelCustomPasswordEntry(nil)
+            return
+        }
         if timedRevealActive {
             endTimedReveal(restoreHidden: true)
             focusTypingField()
@@ -2516,6 +2607,10 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
     private func showPrivacyCover() {
         privacyCover?.isHidden = false
+        // Keep the cover above confirmation and password-entry overlays too.
+        if let cover = privacyCover, let root = root {
+            root.addSubview(cover, positioned: .above, relativeTo: nil)
+        }
     }
 
     private func hidePrivacyCover() {
@@ -2530,22 +2625,87 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     private func showConfirmOverlay() {
         guard confirmOverlay != nil else { return }
         confirmOverlay.isHidden = false
+        root.addSubview(confirmOverlay, positioned: .above, relativeTo: nil)
         leaveTypingFocus()
     }
 
     private func hideConfirmOverlay() {
         confirmOverlay?.isHidden = true
         pendingReplacement = false
+        pendingReplacementIsCustom = false
     }
 
     @objc private func replacePressed(_ sender: Any?) {
+        let replaceWithCustom = pendingReplacementIsCustom
         hideConfirmOverlay()
-        performGeneration(focus: true)
+        if replaceWithCustom {
+            installCustomPassword()
+        } else {
+            performGeneration(focus: true)
+        }
     }
 
     @objc private func cancelReplacePressed(_ sender: Any?) {
         hideConfirmOverlay()
-        focusTypingField()
+        if customEntryOverlay != nil && !customEntryOverlay.isHidden {
+            window.makeFirstResponder(customPasswordField)
+        } else {
+            focusTypingField()
+        }
+    }
+
+    // MARK: Custom password entry
+
+    @objc private func showOwnPasswordEntry(_ sender: Any?) {
+        guard customEntryOverlay != nil else { return }
+        customPasswordField.stringValue = ""
+        customPasswordMessageLabel.stringValue = ""
+        customEntryOverlay.isHidden = false
+        root.addSubview(customEntryOverlay, positioned: .above, relativeTo: nil)
+        window.makeFirstResponder(customPasswordField)
+        lastActivity = Date()
+    }
+
+    private func hideCustomPasswordEntry(focusTyping: Bool) {
+        customPasswordField?.stringValue = ""
+        customPasswordMessageLabel?.stringValue = ""
+        customEntryOverlay?.isHidden = true
+        if focusTyping {
+            focusTypingField()
+        }
+    }
+
+    @objc private func cancelCustomPasswordEntry(_ sender: Any?) {
+        hideConfirmOverlay()
+        hideCustomPasswordEntry(focusTyping: true)
+    }
+
+    @objc private func customPasswordSubmitted(_ sender: Any?) {
+        let text = customPasswordField.stringValue
+        if let message = CustomPassword.validationMessage(for: text) {
+            customPasswordMessageLabel.stringValue = message
+            window.makeFirstResponder(customPasswordField)
+            return
+        }
+        let practicedOrCopied = sessionActive && (engine.totalAttempts > 0 || passwordCopied)
+        if practicedOrCopied && settings.training.confirmBeforeReplacing {
+            pendingReplacement = true
+            pendingReplacementIsCustom = true
+            showConfirmOverlay()
+            return
+        }
+        installCustomPassword()
+    }
+
+    private func installCustomPassword() {
+        let text = customPasswordField.stringValue
+        if let message = CustomPassword.validationMessage(for: text) {
+            customPasswordMessageLabel.stringValue = message
+            window.makeFirstResponder(customPasswordField)
+            return
+        }
+        let bytes = CustomPassword.bytes(for: text)
+        installActivePassword(bytes: bytes, policy: nil, focus: true)
     }
 
     // MARK: Clipboard
@@ -4000,6 +4160,100 @@ extension PassdrillApp {
         uiSetOption("askBeforeForgetting", false)
 
         // ---------------------------------------------------------------
+        // Use your own password to practice
+        // ---------------------------------------------------------------
+        uiResetTrainingOptions()
+        uiSetOption("confirmBeforeReplacing", true)
+        uiSelectDifficulty(.custom)
+        settings.customVisible = 1
+        settings.customMemory = 1
+        syncTrainingControls()
+        check("custom: own-password button is present, labelled and the entry overlay starts hidden", !useOwnPasswordButton.isHidden && useOwnPasswordButton.title == "Use my own password…" && useOwnPasswordButton.accessibilityLabel() == "Use my own password" && customEntryOverlay.isHidden && customPasswordMessageLabel.stringValue.isEmpty)
+        useOwnPasswordButton.performClick(nil)
+        check("custom 1: own-password button opens a cleared secure entry overlay", !customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && customPasswordField.currentEditor() === window.firstResponder)
+        customPasswordSubmitted(nil)
+        check("custom 2: empty submission is rejected with a clear message", !customEntryOverlay.isHidden && customPasswordMessageLabel.stringValue == "Enter the password you want to practice." && !sessionActive && activePassword.isEmpty)
+        customPasswordField.stringValue = "   "
+        customPasswordSubmitted(nil)
+        check("custom 2b: whitespace-only input is rejected too", customPasswordMessageLabel.stringValue == "Enter the password you want to practice." && !sessionActive && !customEntryOverlay.isHidden)
+        customPasswordField.stringValue = "pässwörd"
+        customPasswordSubmitted(nil)
+        check("custom 2c: non-ASCII input is rejected with a clear message", customPasswordMessageLabel.stringValue == "Use printable ASCII characters only (letters, numbers, symbols and spaces)." && !sessionActive && !customEntryOverlay.isHidden)
+        customPasswordField.stringValue = String(repeating: "a", count: 129)
+        customPasswordSubmitted(nil)
+        check("custom 2d: over-long input is rejected with a clear message", customPasswordMessageLabel.stringValue == "Use 128 characters or fewer." && !sessionActive && !customEntryOverlay.isHidden)
+        let pwOwn = "My Own Pass 42!"
+        customPasswordField.stringValue = pwOwn
+        customPasswordSubmitted(nil)
+        check("custom 3: own password starts practice immediately with no generator involved", customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && sessionActive && !completionVisible && activePassword == Array(pwOwn.utf8) && activePolicy == nil && passwordVisible && engine.visibleGoal == 1 && engine.memoryGoal == 1 && engine.totalEarned == 0 && passwordField.attributedStringValue.string == pwOwn && passwordLengthLabel.stringValue == "15 characters" && phaseLabel.stringValue == "TYPE IT AGAIN" && window.firstResponder === tv && tv.realText.isEmpty)
+        check("custom 4: own password is not copied to the clipboard", pb.string(forType: .string) == nil && !passwordCopied)
+        uiAttempt(pwOwn)
+        check("custom 5a: visible repetition works for an own password including spaces", engine.visibleCorrect == 1 && engine.memoryCorrect == 0 && !passwordVisible && !completionVisible && passwordField.attributedStringValue.string == String(repeating: "•", count: pwOwn.count) && feedbackLabel.stringValue.contains("now type it from memory"))
+        uiAttempt(pwOwn)
+        check("custom 5b: own password completes like a generated one and is forgotten", completionVisible && !sessionActive && activePassword.isEmpty && completionTitleLabel.stringValue == "You've got it." && completionStatsLabel.stringValue.contains("2 correct repetitions") && completionStatsLabel.stringValue.contains("100% accuracy") && completionRemovedLabel.stringValue == "Password removed from Passdrill." && passwordField.attributedStringValue.string == "—" && tv.realText.isEmpty)
+
+        // Replacing a practiced password with an own password asks first
+        let pwOwnA = "Own Password A1!"
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = pwOwnA
+        customPasswordSubmitted(nil)
+        uiAttempt("wrong-entry")
+        check("custom 6a: first own password is active after a wrong attempt", sessionActive && activePassword == Array(pwOwnA.utf8) && engine.totalAttempts == 1 && engine.totalMistakes == 1 && engine.totalEarned == 0)
+        let pwOwnB = "Own Password B2?"
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = pwOwnB
+        customPasswordSubmitted(nil)
+        check("custom 6b: replacing a practiced password with an own one asks for confirmation", !confirmOverlay.isHidden && pendingReplacement && pendingReplacementIsCustom && !customEntryOverlay.isHidden && activePassword == Array(pwOwnA.utf8) && customPasswordField.stringValue == pwOwnB && engine.totalAttempts == 1)
+        check("custom 6c: confirmation overlay is layered above the own-password overlay", root.subviews.last === confirmOverlay)
+        cancelReplacePressed(nil)
+        check("custom 6d: cancelling keeps the current password and returns to the entry field", confirmOverlay.isHidden && !pendingReplacement && !pendingReplacementIsCustom && !customEntryOverlay.isHidden && activePassword == Array(pwOwnA.utf8) && customPasswordField.stringValue == pwOwnB && customPasswordField.currentEditor() === window.firstResponder)
+        customPasswordSubmitted(nil)
+        check("custom 6e: submitting again asks again", !confirmOverlay.isHidden && pendingReplacement && pendingReplacementIsCustom && activePassword == Array(pwOwnA.utf8))
+        replacePressed(nil)
+        check("custom 6f: confirming replaces the old password with the own password and clears both inputs", confirmOverlay.isHidden && customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && sessionActive && activePassword == Array(pwOwnB.utf8) && activePolicy == nil && engine.totalAttempts == 0 && engine.totalEarned == 0 && engine.totalMistakes == 0 && phaseLabel.stringValue == "TYPE IT AGAIN" && passwordVisible && passwordField.attributedStringValue.string == pwOwnB && tv.realText.isEmpty && window.firstResponder === tv)
+
+        // An own password that has not been practiced or copied is replaced immediately
+        let pwOwnC = "Third Own Password 3#"
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = pwOwnC
+        customPasswordSubmitted(nil)
+        check("custom 7: unpracticed own password is replaced without a confirmation prompt", confirmOverlay.isHidden && customEntryOverlay.isHidden && sessionActive && activePassword == Array(pwOwnC.utf8) && activePolicy == nil && engine.totalAttempts == 0 && passwordField.attributedStringValue.string == pwOwnC && passwordLengthLabel.stringValue == "21 characters" && window.firstResponder === tv)
+
+        // Escape cancels the entry without touching the active password
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = "Discard me 9!"
+        handleEscape()
+        check("custom 8: Escape closes the entry, clears the typed text and keeps the active password", customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && activePassword == Array(pwOwnC.utf8) && sessionActive && confirmOverlay.isHidden && window.firstResponder === tv)
+        check("custom 8b: a cancelled entry never changes the password or progress", passwordField.attributedStringValue.string == pwOwnC && engine.totalAttempts == 0 && engine.totalEarned == 0)
+
+        // Generating again after an own password uses the generator as before
+        uiApplyLowercasePolicy(length: 8)
+        requestGeneration()
+        let pwAfterOwn = uiSecretString()
+        check("custom 9: generating again after an own password produces a generated password", confirmOverlay.isHidden && sessionActive && activePassword != Array(pwOwnC.utf8) && activePassword.count == 8 && pwAfterOwn.allSatisfy { $0.isLowercase } && activePolicy != nil && passwordField.attributedStringValue.string == pwAfterOwn && passwordLengthLabel.stringValue == "8 characters" && customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty)
+
+        // Privacy cover stays above the entry overlay when the app resigns active
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = "Hidden while away 5%"
+        applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification, object: NSApp))
+        check("custom 10a: privacy cover is layered above the own-password overlay", !privacyCover.isHidden && root.subviews.last === privacyCover && !customEntryOverlay.isHidden && customPasswordField.stringValue == "Hidden while away 5%")
+        applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification, object: NSApp))
+        check("custom 10b: dismissing the cover returns to the entry overlay", privacyCover.isHidden && !customEntryOverlay.isHidden && customPasswordField.stringValue == "Hidden while away 5%")
+        cancelCustomPasswordEntry(nil)
+        check("custom 10c: Cancel clears the entry, hides it and restores typing focus", customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && window.firstResponder === tv && sessionActive && activePassword == Array(pwAfterOwn.utf8))
+
+        // Return/Esc are handled while editing the own-password field
+        useOwnPasswordButton.performClick(nil)
+        customPasswordField.stringValue = "Delegate Cancel 1!"
+        let escHandled = control(customPasswordField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        check("custom 12a: Escape in the secure field cancels and clears the entry", escHandled && customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && activePassword == Array(pwAfterOwn.utf8) && window.firstResponder === tv)
+        useOwnPasswordButton.performClick(nil)
+        let pwDelegated = "Delegate Entry 123!"
+        customPasswordField.stringValue = pwDelegated
+        let returnHandled = control(customPasswordField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        check("custom 12b: Return in the secure field submits and starts practice", returnHandled && customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && sessionActive && activePassword == Array(pwDelegated.utf8) && passwordField.attributedStringValue.string == pwDelegated && window.firstResponder === tv)
+
+        // ---------------------------------------------------------------
         // Display options, long password wrapping, window resizing
         // ---------------------------------------------------------------
         uiResetTrainingOptions()
@@ -4064,7 +4318,7 @@ extension PassdrillApp {
         uiPump(0.3)
         root.layoutSubtreeIfNeeded()
         check("interface 46c: window resizes back up to 1050×790", abs(root.frame.width - 1050) < 2 && abs(root.frame.height - 790) < 2)
-        check("interface 47: key controls are accessible and labelled", (generateButton.accessibilityLabel() ?? generateButton.title).isEmpty == false && (typingContainer.textView.accessibilityLabel() ?? "").contains("Typing") && (passwordField.accessibilityLabel() ?? "").contains("password") && presetPicker.accessibilityLabel() != nil && lengthSlider.accessibilityLabel() != nil && lengthField.accessibilityLabel() != nil && checkButton.isEnabled && checkButton.title == "Check")
+        check("interface 47: key controls are accessible and labelled", (generateButton.accessibilityLabel() ?? generateButton.title).isEmpty == false && (typingContainer.textView.accessibilityLabel() ?? "").contains("Typing") && (passwordField.accessibilityLabel() ?? "").lowercased().contains("password") && (useOwnPasswordButton.accessibilityLabel() ?? "") == "Use my own password" && customPasswordField.accessibilityLabel() == "Password to practice" && presetPicker.accessibilityLabel() != nil && lengthSlider.accessibilityLabel() != nil && lengthField.accessibilityLabel() != nil && checkButton.isEnabled && checkButton.title == "Check")
 
         // ---------------------------------------------------------------
         // Shortcuts / menus
@@ -4157,8 +4411,11 @@ extension PassdrillApp {
         // ---------------------------------------------------------------
         performGeneration(focus: false)
         copyPressed(nil)
+        showOwnPasswordEntry(nil)
+        customPasswordField.stringValue = "Leftover own secret 7!"
         windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
         check("security 37/38: closing removes the active password, labels, input and clipboard copy", activePassword.isEmpty && !sessionActive && pb.string(forType: .string) == nil && clipboardChangeCount == nil && tv.realText.isEmpty && passwordField.attributedStringValue.string == "—" && completionCard.isHidden)
+        check("custom 11: closing the window also closes and clears an in-progress own-password entry", customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && confirmOverlay.isHidden)
 
         // Relaunch audit: prefs hold only non-sensitive values
         uiApplyLowercasePolicy(length: 16)
@@ -4181,8 +4438,11 @@ extension PassdrillApp {
             }
         }
         check("security 39/40: relaunch state holds no password; UserDefaults contains only non-sensitive preference types", !secretFound && !unexpectedPref && auditSecret.count == 16)
+        let ownTexts = [pwOwn, pwOwnA, pwOwnB, pwOwnC, "Leftover own secret 7!", "Hidden while away 5%", "Delegate Cancel 1!", "Delegate Entry 123!"]
+        let defaultsDump = String(describing: defaults.dictionaryRepresentation())
+        check("security 39/40: own passwords never appear in UserDefaults", ownTexts.allSatisfy { !defaultsDump.contains($0) })
         let reloaded = AppSettings.load()
-        check("security 39: reloading preferences never restores a password", !String(describing: reloaded).contains(auditSecret) && reloaded.length >= 6 && reloaded.length <= 64)
+        check("security 39: reloading preferences never restores a password", !String(describing: reloaded).contains(auditSecret) && !String(describing: reloaded).contains(pwOwnC) && reloaded.length >= 6 && reloaded.length <= 64)
         let allowedPrefKeys: Set<String> = ["length", "lowercase", "uppercase", "digits", "symbols", "excludeAmbiguous", "excludeSimilarSymbols", "avoidRepeatedCharacters", "avoidConsecutiveRepeats", "easyTyping", "numbersOnly", "symbolPreset", "difficulty", "customVisible", "customMemory", "resetOnMistake", "allowBackspace", "autoSubmit", "hideAfterVisible", "maskTyped", "showMistakes", "sound", "haptics", "autoForgetOnCompletion", "strictMode", "unlimitedPractice", "askBeforeForgetting", "confirmBeforeReplacing", "keyboardOnly", "hintStyle", "grouping", "colorCode", "largePasswordText", "clipboardTimeout", "autoHideSeconds", "alwaysOnTop", "compactMode"]
         let prefKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
         var unknownKeys: [String] = []

@@ -1,6 +1,6 @@
 import Foundation
 
-// Logic + static-source tests for Passdrill 1.1.0.
+// Logic + static-source tests for Passdrill 1.1.1.
 // These run without a window server. UI behaviour is covered separately by
 // `PASS_DRILL_UITEST=1 Passdrill.app/Contents/MacOS/Passdrill` in main.swift.
 // Nothing here prints generated passwords or secrets.
@@ -717,7 +717,12 @@ do {
         && source.contains("override func cut(_ sender: Any?) {}")
         && source.contains("override func delete(_ sender: Any?) {}")
         && source.contains("override func selectAll(_ sender: Any?) {}")
-    let dedicated = source.contains("final class TypingTextView: NSTextView") && source.contains("final class TypingInputView: NSView") && !source.contains("NSSecureTextField") && !source.contains("as? NSSecureTextField")
+    var typingSource = source
+    if let a = source.range(of: "// MARK: - Dedicated typing input")?.lowerBound,
+       let b = source.range(of: "// MARK: - Other reusable views")?.lowerBound, a < b {
+        typingSource = String(source[a..<b])
+    }
+    let dedicated = source.contains("final class TypingTextView: NSTextView") && source.contains("final class TypingInputView: NSView") && !typingSource.contains("NSSecureTextField") && !typingSource.contains("as? NSSecureTextField")
     let visibleWhileMemoryBlocked = source.contains("if currentlyVisible && engine.visibleCorrect >= engine.visibleGoal {") && source.contains("Hide the password (⌘⇧H) to continue from memory.")
     let typingGuard = source.contains("guard sessionActive, !completionVisible, !activePassword.isEmpty else { return }")
     if ProcessInfo.processInfo.environment["PD_DEBUG"] == "1" {
@@ -769,9 +774,9 @@ do {
     // 40
     let entKeys = matches(#"<key>([^<]+)</key>"#, in: entitlements)
     let entOnlySandbox = entKeys == ["com.apple.security.app-sandbox"] && entitlements.contains("<true/>") && !entitlements.lowercased().contains("network") && !entitlements.contains("files") && !entitlements.contains("debug") && !entitlements.contains("disable-library-validation") && !entitlements.contains("get-task-allow")
-    let plistOK = infoPlist.contains("<string>com.sollama123.passdrill</string>") && infoPlist.contains("<string>1.1.0</string>") && infoPlist.contains("<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>") && infoPlist.contains("<string>Passdrill</string>") && infoPlist.contains("<key>NSPrincipalClass</key>\n  <string>NSApplication</string>") && !infoPlist.contains("NSAppTransportSecurity") && !infoPlist.contains("NSAllowsArbitraryLoads") && !infoPlist.contains("network")
+    let plistOK = infoPlist.contains("<string>com.sollama123.passdrill</string>") && infoPlist.contains("<string>1.1.1</string>") && infoPlist.contains("<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>") && infoPlist.contains("<string>Passdrill</string>") && infoPlist.contains("<key>NSPrincipalClass</key>\n  <string>NSApplication</string>") && !infoPlist.contains("NSAppTransportSecurity") && !infoPlist.contains("NSAllowsArbitraryLoads") && !infoPlist.contains("network")
     let buildOK = sourceText("build.sh").contains("--entitlements \"$NATIVE_DIR/Passdrill.entitlements\"") && sourceText("build.sh").contains("codesign --verify --strict") && sourceText("build.sh").contains("MACOSX_DEPLOYMENT_TARGET=12.0")
-    check("security 40: the app is sandbox-only (no network/file/debug entitlements) with version 1.1.0 and macOS 12 minimum", entOnlySandbox && plistOK && buildOK)
+    check("security 40: the app is sandbox-only (no network/file/debug entitlements) with version 1.1.1 and macOS 12 minimum", entOnlySandbox && plistOK && buildOK)
 }
 do {
     // 41
@@ -863,6 +868,36 @@ do {
     let forgottenMessage = s.contains("completionRemovedLabel.stringValue = \"Password removed from Passdrill.\"") && s.contains("completionTitleLabel.stringValue = \"Password forgotten.\"") && s.contains("completionTitleLabel.stringValue = \"You've got it.\"")
     let autoForget = TrainingOptions().autoForgetOnCompletion == true && TrainingOptions().askBeforeForgetting == false && TrainingOptions().confirmBeforeReplacing == true
     check("security 45: replacement asks only for practiced/copied passwords, completion asks before keeping the secret, and auto-forget is the default", confirmLogic && askNeverShowsPassword && forgottenMessage && autoForget)
+}
+
+// =========================================================================
+// CUSTOM PASSWORD ENTRY (1.1.1)
+// =========================================================================
+
+do {
+    let empty = CustomPassword.validationMessage(for: "")
+    let spaces = CustomPassword.validationMessage(for: "   ")
+    let ok = CustomPassword.validationMessage(for: "My Own Pass 42!")
+    let min = CustomPassword.validationMessage(for: "x")
+    check("custom 1: empty or whitespace-only input is rejected, real passwords are accepted", empty == "Enter the password you want to practice." && spaces == empty && ok == nil && min == nil && CustomPassword.maxLength == 128)
+}
+do {
+    let nonAscii = CustomPassword.validationMessage(for: "pässwörd")
+    let emoji = CustomPassword.validationMessage(for: "pass🔒")
+    let newline = CustomPassword.validationMessage(for: "abc\ndef")
+    let tooLong = CustomPassword.validationMessage(for: String(repeating: "a", count: 129))
+    let atLimit = CustomPassword.validationMessage(for: String(repeating: "a", count: 128))
+    let withSpace = CustomPassword.validationMessage(for: " correct horse battery staple ")
+    check("custom 2: only printable ASCII up to 128 characters is accepted (spaces allowed)", nonAscii == "Use printable ASCII characters only (letters, numbers, symbols and spaces)." && emoji == nonAscii && newline == nonAscii && tooLong == "Use 128 characters or fewer." && atLimit == nil && withSpace == nil && CustomPassword.bytes(for: "My Own Pass 42!") == Array("My Own Pass 42!".utf8) && CustomPassword.bytes(for: "abc").count == 3)
+}
+do {
+    let s = mainSource
+    let overlay = s.contains("private func buildCustomEntryOverlay()") && s.contains("customPasswordField = NSSecureTextField()") && s.contains("customPasswordField.setAccessibilityLabel(\"Password to practice\")") && s.contains("Use my own password")
+    let customInstall = s.contains("CustomPassword.validationMessage(for: text)") && s.contains("let bytes = CustomPassword.bytes(for: text)") && s.contains("installActivePassword(bytes: bytes, policy: nil, focus: true)")
+    let scrubbed = s.contains("customPasswordField?.stringValue = \"\"") && s.contains("hideCustomPasswordEntry(focusTyping: false)") && s.contains("func wipeSecretState() {\n        scrubSecrets()\n        hideCustomPasswordEntry(focusTyping: false)") && s.contains("if customEntryOverlay != nil && !customEntryOverlay.isHidden {\n            cancelCustomPasswordEntry(nil)")
+    let confirmation = s.contains("pendingReplacementIsCustom") && s.contains("if replaceWithCustom {\n            installCustomPassword()\n        } else {\n            performGeneration(focus: true)\n        }")
+    let notPersisted = !settingsSource.contains("customPassword") && !allowlist.contains("customPassword") && !settingsSource.contains("ownPassword") && !s.contains("print(customPasswordField") && !s.contains("UserDefaults")
+    check("custom 3: own password entry is memory-only, uses a secure field, is scrubbed on clear/close, and honours replace confirmation", overlay && customInstall && scrubbed && confirmation && notPersisted)
 }
 
 print("LOGIC SUMMARY passed=\(passed) failed=\(failed)")
