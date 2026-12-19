@@ -1,14 +1,14 @@
 {
   "name": "Passdrill",
-  "version": "1.0.0",
-  "date": "2026-09-12",
+  "version": "1.1.0",
+  "date": "2026-12-18",
   "url": "https://sollama123.github.io/passdrill/",
-  "download": "https://github.com/Sollama123/passdrill/releases/download/v1.0.0/Passdrill.zip",
+  "download": "https://github.com/Sollama123/passdrill/releases/download/v1.1.0/Passdrill.zip",
   "notes": [
-    "Local-only encrypted password vault.",
-    "Cryptographically secure password generation.",
-    "Scheduled typing practice with seven mastery stages.",
-    "Daily practice sessions and streak tracking.",
-    "Native macOS application."
+    "Native macOS password trainer built with Swift and AppKit — no web view, no network.",
+    "Customizable generator: 6–64 characters, presets, character toggles, exclusions, avoid repeats and a live entropy meter.",
+    "Configurable practice: visible and memory repetitions, hint styles, timed reveals, strict mode, auto-submit and unlimited practice.",
+    "Passwords live in memory only; clipboard copies clear on a timer and a privacy cover hides the app when you switch away.",
+    "Sandboxed, ad-hoc signed, and offline. Requires macOS 12 or later."
   ]
 }

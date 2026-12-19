@@ -1,0 +1,5 @@
+.DS_Store
+dist/
+native/.build/
+native/Tests/.build/
+native/Tests/passdrill_tests

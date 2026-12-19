@@ -175,3 +175,91 @@ recovery from the transcript:
   are separate apps sharing a name.
 
 Build + install (from this folder): `bash native/install.sh`.
+
+---
+
+## Addendum — Passdrill 1.1.0 (2026-12-18)
+
+The native Swift/AppKit app in `native/` was updated to **1.1.0** (bundle id
+`com.sollama123.passdrill`, `LSMinimumSystemVersion` 12.0, sandbox-only entitlement,
+ad-hoc signed). `app.html` is untouched and remains a separate implementation.
+
+Source layout:
+
+| File | Purpose |
+| --- | --- |
+| `native/PasswordPolicy.swift` | policy model, validation messages, character groups, entropy helpers |
+| `native/PasswordGenerator.swift` | `SecRandomCopyBytes` + unbiased rejection sampling |
+| `native/TrainingEngine.swift` | visible/memory goals, hints/reveals, streaks, stats |
+| `native/Settings.swift` | the only `UserDefaults` code (non-sensitive preference allowlist) |
+| `native/Views.swift` | shared card/button/label/typing views |
+| `native/main.swift` | AppKit UI, menus, clipboard, privacy cover, env-gated UI self-test harness |
+| `native/Tests/main.swift` | logic + static tests (no window server needed) |
+| `native/build.sh`, `native/install.sh`, `native/Info.plist`, `native/Passdrill.entitlements` | build, sign, install |
+
+Build + install: `bash native/install.sh` (runs `native/build.sh` → `dist/Passdrill.app`,
+verifies `codesign --verify --strict`, moves any previous `~/Applications/Passdrill.app`
+to `~/.Trash`, installs with `ditto`, opens). Build alone: `./native/build.sh`.
+
+### What changed in 1.1.0
+
+- **Generator:** 6–64 characters, length presets, category checkboxes, exclude
+  ambiguous/similar characters, custom special characters and excluded characters (kept
+  in memory only, never persisted), easy typing, numbers only, avoid repeated /
+  consecutive characters, live entropy meter and strength label.
+- **Training:** presets Quick/Normal/Focused/Intensive/Extreme + custom goals (visible
+  0–50, memory 1–100); options (reset on mistake, allow backspace, auto-submit, hide
+  after visible, mask typed, show mistakes, sound, haptics, auto-forget, strict mode,
+  unlimited practice, ask before forgetting, confirm before replacing, keyboard only);
+  six hint styles and timed reveals. Hints and reveals never earn blind repetitions.
+- **Display:** **continuous password display is the default — no spaces between
+  characters.** Grouping into sets of 3/4/6 remains available in the Display menu and
+  Settings. Color coding, larger password text, resizable Auto Layout window with an
+  820×620 minimum, compact mode, always on top.
+- **Clipboard:** timeout 10/20/30/60/120 s, host-only pasteboard, countdown label, clears
+  only Passdrill's own copy, Copy button feedback.
+- **Completion:** "You've got it." card with stats, auto-forget or ask-before-forgetting,
+  Keep practicing / Forget password, Generate another; replacement confirmation.
+- **Privacy:** no network APIs, no file writes, no logging in app code; passwords and
+  attempts live in memory only; scrub on forget/completion/replacement/close/terminate;
+  reveal timers are serial-guarded; privacy cover on resign-active.
+- **Menus/shortcuts:** ⌘N, ⌘R, ⌘⇧C, ⌘⇧H, ⌘⇧R, ⌘L, ⌘,, ⌘0, Hide/Quit, Esc handling.
+- **Persistence:** only the explicit non-sensitive preference allowlist is stored;
+  `customSymbols` and `excludedCharacters` are never written to `UserDefaults`.
+
+### Verification run on 2026-12-18
+
+- **Logic/static suite — 45/45 passed** (`LOGIC SUMMARY passed=45 failed=0`):
+  `cd native && swiftc -swift-version 5 -O PasswordPolicy.swift PasswordGenerator.swift TrainingEngine.swift Settings.swift Tests/main.swift -o Tests/.build/passdrill_tests && ./Tests/.build/passdrill_tests "$(pwd)"`.
+  Covers the planned 1–17 generation, 18–33 training and 34–45 security checks.
+- **Automated UI harness — 195/195 checks passed** (`UITEST SUMMARY passed=195 failed=0`,
+  exit 0): `PASS_DRILL_UITEST=1 dist/Passdrill.app/Contents/MacOS/Passdrill`. Drives the
+  real app: launch state, input protection (paste/copy/cut/drop/context menu rejected),
+  generator controls, training flows with hints/reveals/inactivity, strict mode,
+  auto-submit, completion ask flow, clipboard expiry, replacement flow, display options,
+  window minimum and wrapping, accessibility labels, menus/shortcuts, settings window,
+  `UserDefaults` audit and privacy cover. Interface items 46–50 plus end-to-end versions
+  of earlier items are covered here.
+- **Build/signing:** `codesign --verify --strict` passes; entitlements contain only
+  `com.apple.security.app-sandbox`; `Info.plist` version 1.1.0, minimum macOS 12.0;
+  linked libraries limited to AppKit/Cocoa/Foundation/Security/QuartzCore/CoreGraphics
+  and Swift/system runtime libraries.
+- **Install:** `~/Applications/Passdrill.app` (v1.0.0 and the previous v1.1.0 draft were
+  moved to `~/.Trash`), launched, running process confirmed, `osascript ... get version`
+  → `1.1.0`.
+
+### Known limits
+
+- Passdrill cannot remove copies kept by clipboard managers/history utilities or system
+  pasteboard services; clearing its own copy is best effort.
+- Forgetting zeroes/removes buffers, timers, labels and undo actions, but Swift/AppKit
+  offer no guarantee of forensic erasure of every copy (swap, crash dumps, etc.).
+- Custom special characters, excluded characters, passwords, attempts, clipboard contents
+  and practice progress are session-only and reset on relaunch.
+- The UI self-test harness is compiled in but inert unless `PASS_DRILL_UITEST=1`; it
+  prints only `UITEST PASS/FAIL/NOTE/SUMMARY` lines and never passwords.
+- Hardware feel (haptics), audible sound, VoiceOver speech output and third-party
+  clipboard managers were not tested.
+- Ad-hoc signed only (no Developer ID / notarization); distribution to other Macs needs
+  proper signing and notarization. No GitHub release asset was uploaded; the `download`
+  URL in `version.json` keeps the repository's existing v1.x pattern.
