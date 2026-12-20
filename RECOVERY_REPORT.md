@@ -419,3 +419,70 @@ symbol/exclusion text, no LICENSE/release asset, legacy `app.html` out of scope)
 The audit's only runtime-dependent finding (timed reveal vs own-password focus, PD-009)
 is covered by ending the reveal on overlay open plus the overlay-aware focus guard and
 a new automated harness check.
+
+## Addendum — Passdrill 1.1.2 website, docs and release upgrade (2026-12-19)
+
+This addendum covers the website/documentation/release upgrade around the frozen
+1.1.2 native build. The application version stays **1.1.2**; no native Swift
+source changed in this upgrade.
+
+### What changed
+
+- **Website:** `index.html` and `assets/site.css` now include a release strip, a
+  hero download CTA, a `#release` section with four verification metrics and six
+  audit-fix cards, a nine-row native-vs-browser comparison table (`#compare`), an
+  eight-question FAQ, a download card with the real SHA-256 checksum and copy
+  buttons, and an upgraded nav/footer. Open Graph and Twitter-card metadata point
+  to the new 1200×630 `assets/og-card.png`.
+- **Site script:** `assets/site.js` adds copy-to-clipboard buttons (with selection
+  fallback) and nav scrollspy using `IntersectionObserver`. It has no storage,
+  network, analytics or demo state; the site still sends only same-origin static
+  requests and keeps `connect-src 'none'`.
+- **README and metadata:** download instructions, arm64/notarization caveats,
+  release links, updated structure/test notes and the new checksum. `version.json`
+  now carries the release-notes URL, SHA-256, byte size and platform note.
+- **First real downloadable release:** the GitHub release
+  [`v1.1.2`](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2) now
+  carries:
+  - `Passdrill.zip` — 265,935 bytes, SHA-256
+    `5d9523cf160a99248a7845533a37a8df5b49ffad966fa0c833a765c6f28da16f`.
+    This is the frozen ad-hoc signed build of the v1.1.2 source (not notarized).
+    **It is Apple silicon (arm64) only, macOS 12+**; Intel Macs build from source.
+  - `SHA256SUMS.txt` — checksum for the zip.
+  - `passdrill-code.pdf`, `passdrill-project-overview.pdf` and
+    `passdrill-bug-hunt-prompt.pdf` — review documents generated from the release
+    commit (code PDF covers the 18 non-legacy text source files; the binary
+    social card is excluded and noted in its scope notes).
+
+### Verification run on 2026-12-19
+
+- **Local static server + headless Chromium (CDP), 63/63 checks passed:** desktop
+  1440px DOM/accessibility audit (single H1, no duplicate IDs, no heading-level
+  skips, 37 labelled controls, alt text, anchor targets, 3 copy buttons, 8 FAQ
+  items, 9 comparison rows, OG/Twitter/CSP/checksum metadata); scrollspy highlights
+  all four nav sections; FAQ opens and closes; all three copy buttons write the
+  exact expected text through the clipboard API and show/revert feedback, and the
+  rejected-clipboard fallback selects the commands with “Press ⌘C”; live-demo
+  completion (Quick 2 visible + 3 memory, stats, auto-forget), Generate another,
+  own-password validation/install, Ask-before-forgetting completion, Keep
+  practicing, manual Forget; no console errors, exceptions, failed requests or
+  external requests; selftest banner **“62/62 logic checks passed · 0 failed”**;
+  mobile 375px and 320px with no horizontal overflow, stacked comparison cards
+  with data labels, single-column FAQ and contained download card. Only
+  `/`, `assets/site.css`, `assets/demo.js`, `assets/site.js` and
+  `assets/favicon.svg` were requested (the OG card is metadata only).
+- **Published site and release:** after pushing the upgrade, the live Pages site
+  serves the new sections and `assets/site.js` / `assets/og-card.png`; the live
+  `?selftest=1` banner reports **62/62 logic checks passed · 0 failed**; the
+  release download URL resolves to the 265,935-byte zip with the SHA-256 above.
+- **Native test counts unchanged:** logic/static **52/52**, automated UI harness
+  **246/246** were recorded on the v1.1.2 native build and were not re-run for
+  this website-only upgrade (no native source changed).
+
+### Known limits (updates)
+
+- The release zip is **arm64-only, ad-hoc signed and not notarized**. There is no
+  universal/Intel binary or notarized distribution yet; build from source on Intel
+  Macs. The repository still has no LICENSE file.
+- The previous “no release asset exists” limitation is resolved by the v1.1.2
+  release above. The legacy `app.html` remains untouched and out of scope.

@@ -12,9 +12,11 @@
 ![Version](https://img.shields.io/badge/version-1.1.2-B8A5FF)
 ![Logic checks](https://img.shields.io/badge/logic-52%2F52-82E0AC)
 ![UI checks](https://img.shields.io/badge/UI_checks-246%2F246-82E0AC)
+![Browser checks](https://img.shields.io/badge/browser-62%2F62-82E0AC)
 ![Network](https://img.shields.io/badge/network-none-82E0AC)
 
 [Website](https://sollama123.github.io/passdrill/) ·
+[Release v1.1.2](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2) ·
 [Live demo](https://sollama123.github.io/passdrill/#demo) ·
 [Build from source](#install) ·
 [Recovery report](RECOVERY_REPORT.md)
@@ -29,6 +31,13 @@ Generate a password or bring your own. Type it while it's visible,
 then type it from memory. When you've got it, Passdrill forgets it.
 
 Built with Swift and AppKit. Offline, sandboxed and dependency-free.
+
+> **[Download Passdrill v1.1.2 for Apple silicon →](https://github.com/Sollama123/passdrill/releases/download/v1.1.2/Passdrill.zip)**
+>
+> 266 KB macOS 12+ build · ad-hoc signed · not notarized.
+> SHA-256: `5d9523cf160a99248a7845533a37a8df5b49ffad966fa0c833a765c6f28da16f`
+> Intel Macs can [build from source](#install). Release details and assets are on the
+> [v1.1.2 release page](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2).
 
 > **[Try the interactive browser demo →](https://sollama123.github.io/passdrill/#demo)**
 >
@@ -212,20 +221,35 @@ memory until you choose whether to continue or forget.
 
 ## Install
 
-### Requirements
+### Download the v1.1.2 release
 
-- macOS 12 or later
-- Apple Command Line Tools
-- Swift 5 or later
-- No third-party dependencies
+- **Build:** Apple silicon (arm64), macOS 12 or later.
+- **Size:** 265,935 bytes (266 KB).
+- **Download:** [Passdrill.zip](https://github.com/Sollama123/passdrill/releases/download/v1.1.2/Passdrill.zip)
+- **Release notes:** [github.com/Sollama123/passdrill/releases/tag/v1.1.2](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2)
+- **SHA-256:** `5d9523cf160a99248a7845533a37a8df5b49ffad966fa0c833a765c6f28da16f`
 
-Install Apple's tools if necessary:
+Verify the download and unzip it, then move `Passdrill.app` to `~/Applications`:
 
 ```bash
-xcode-select --install
+shasum -a 256 ~/Downloads/Passdrill.zip
+unzip ~/Downloads/Passdrill.zip -d ~/Downloads
+open ~/Downloads/Passdrill.app
 ```
 
-### Build and install
+> **Signing:** Passdrill is ad-hoc signed, not notarized. If macOS blocks first
+> launch, review the source, then use right-click → Open or System Settings →
+> Privacy & Security. Intel Macs (or anyone who prefers to verify every line)
+> should build from source below.
+
+### Or build and install from source
+
+Requirements:
+
+- macOS 12 or later
+- Apple Command Line Tools (`xcode-select --install`)
+- Swift 5 or later
+- No third-party dependencies
 
 ```bash
 git clone https://github.com/Sollama123/passdrill.git
@@ -244,13 +268,8 @@ The installer:
 7. Installs with `ditto` into `~/Applications/Passdrill.app`.
 8. Opens the application.
 
-Passdrill is distributed here as source. No unverified binary download
-is linked.
-
-> **Signing:** Passdrill is ad-hoc signed, not notarized.
-> If macOS blocks first launch, review the source and build locally.
-> Depending on your macOS version, use right-click → Open or review
-> the blocked application in System Settings → Privacy & Security.
+Building from source compiles for the current Mac's architecture, so it works
+on both Apple silicon and Intel Macs.
 
 ## Keyboard shortcuts
 
@@ -299,7 +318,9 @@ PASS_DRILL_UITEST=1 \
   ../dist/Passdrill.app/Contents/MacOS/Passdrill
 ```
 
-The UI harness is environment-gated and inert during normal use.
+The UI harness is environment-gated and inert during normal use. It snapshots
+the exact preference domain and window frame, runs from deterministic defaults,
+and restores the original domain, frame, settings and clipboard when it exits.
 
 ### Recorded v1.1.2 results
 
@@ -309,8 +330,9 @@ The UI harness is environment-gated and inert during normal use.
 | Automated UI checks | **246/246 passed** |
 | Browser logic self-tests | **62/62 passed** |
 
-See [RECOVERY_REPORT.md](RECOVERY_REPORT.md) for the project history,
-testing notes and documented limitations.
+See the [v1.1.2 release](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2)
+and [RECOVERY_REPORT.md](RECOVERY_REPORT.md) for the release notes, project
+history, testing notes and documented limitations.
 
 ### Browser demo self-tests
 
@@ -350,7 +372,9 @@ passdrill/
 │   └── Passdrill.entitlements      Sandbox entitlement
 ├── assets/
 │   ├── demo.js                     Browser port and self-tests
+│   ├── site.js                     Copy buttons and nav highlighting
 │   ├── site.css                    Website presentation
+│   ├── og-card.png                 Social preview card (1200×630)
 │   └── favicon.svg                 Passdrill keycap mark
 ├── index.html                      Website and interactive demo
 ├── .nojekyll                       Static GitHub Pages publishing
@@ -374,9 +398,14 @@ is not used by the website or interactive demo.
 - `NSSecureTextField` handles one-time own-password entry.
 - Generated and custom passwords share the active-password installation path.
 - Auto Layout supports resizing from 820 × 620.
-- The included website uses vanilla HTML, CSS and JavaScript.
+- The included website uses vanilla HTML, CSS and JavaScript, with no external fonts, analytics, cookies or network calls.
+- The site's demo exposes the 62 browser logic checks at `?selftest=1`; the release also ships source PDFs and a bug-hunting brief.
+- The v1.1.2 website adds release notes, a native-vs-browser comparison, FAQ, copy buttons, a real download checksum and an Open Graph preview card.
 
 ## Honest limits
+
+The v1.1.2 release zip is an Apple silicon (arm64) ad-hoc signed build, not a
+notarized universal binary. Intel Macs build from source.
 
 Clipboard managers, clipboard history and system services may retain copies.
 
@@ -394,8 +423,14 @@ or a reliable password recovery strategy.
 
 **Version 1.1.2 · 2026-12-19**
 
-See the [recovery report](RECOVERY_REPORT.md) for the original project
-history, v1.1.0, v1.1.1 and v1.1.2 changes, test results and limits.
+v1.1.2 fixes all 20 findings from an independent code/QA audit and publishes
+the first downloadable app release. The website upgrade adds release notes, a
+native-vs-browser comparison, FAQ, copy buttons, social preview card and a
+SHA-256-verified download section.
+
+See the [v1.1.2 release](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2)
+and [recovery report](RECOVERY_REPORT.md) for the original project history,
+v1.1.0, v1.1.1 and v1.1.2 changes, test results and limits.
 
 ---
 
@@ -404,6 +439,7 @@ history, v1.1.0, v1.1.1 and v1.1.2 changes, test results and limits.
 **Remember it. Then let it go.**
 
 [Website](https://sollama123.github.io/passdrill/) ·
+[Download v1.1.2](https://github.com/Sollama123/passdrill/releases/download/v1.1.2/Passdrill.zip) ·
 [Interactive demo](https://sollama123.github.io/passdrill/#demo) ·
 [Source](native/)
 
