@@ -326,3 +326,96 @@ to `~/.Trash`, installs with `ditto`, opens). Build alone: `./native/build.sh`.
   in from a password manager; the practice typing field still rejects all paste/drop.
 - As with generated passwords, clipboard clearing and in-memory scrubbing are
   best-effort; Passdrill cannot control clipboard managers or forensic copies.
+
+## Addendum — Passdrill 1.1.2 (2026-12-19): correctness and test-isolation release
+
+An independent read-only code/QA audit of v1.1.1 (20 findings: 19 confirmed from
+source, 1 likely runtime-dependent) identified interaction defects that the existing
+isolated tests did not cover. All were reproduced in source and addressed here; no
+accepted limitation was reclassified. Versions bumped to **1.1.2** in `Info.plist`,
+`version.json`, the site and README; the date is 2026-12-19.
+
+### Fixes
+
+- **Training state (PD-003, PD-004, PD-008)** — Goal-credited repetitions are now
+  `min(earned, goal)` per category; `remaining` is the sum of independent shortfalls,
+  so lowering goals never shows 100% while memory reps are still due. `updateGoals`
+  and option changes reconcile completion, and both native and browser controllers
+  complete immediately when goals are lowered to earned values or unlimited practice
+  is switched off after the goal. Any user-requested hidden → visible Reveal now
+  records assistance, including during early hidden practice before the visible goal.
+- **Typing and auto-submit (PD-001, PD-002, PD-009, PD-010, PD-014)** — A wrong
+  attempt clears whenever effective backspace is unavailable (strict mode or Allow
+  backspace off), so the append-only field cannot strand a wrong entry. Auto-submit
+  fires only when an insertion lands exactly on the target length; a revision flag
+  ignores Return after an unchanged automatic attempt, and overlength typing or
+  deletion never creates extra attempts (both Swift and JS). Timed reveals end when
+  the own-password or confirmation overlay opens, and the expiry callback only
+  refocuses typing when no overlay/cover/completion is present. Non-ASCII practice
+  input is filtered with an explicit ASCII-only message instead of contradictory
+  byte/character counts.
+- **Generator controls and validation (PD-005, PD-006, PD-011, PD-012)** — Native
+  checkbox changes only alter the symbol preset when the custom-symbols checkbox is
+  the sender; selected presets survive unrelated toggles. The browser derives
+  checkbox state and custom-box visibility from the single `symbolPreset` source,
+  syncs both directions, and disables symbol controls when symbols are unavailable.
+  All native generation buttons (including password-card Reroll and Generate
+  another) follow validation. The custom-symbol validation message appears only when
+  the filtered custom-symbol group is actually empty, on both platforms.
+- **Clipboard, browser copy and contrast (PD-013, PD-016, PD-019)** — Clipboard expiry
+  now derives from the original copy timestamp, so shortening a timeout can clear an
+  aged copy immediately and extending it preserves elapsed time. Grouped browser
+  passwords use CSS group margins instead of literal spaces, so selecting the
+  displayed password copies the real password (including any real spaces). Native
+  small instructional/symbol/placeholder labels use `Palette.muted` rather than the
+  low-contrast `Palette.subtle`; the palette values are unchanged.
+- **Test harness and self-tests (PD-007, PD-017, PD-018)** — The native UI harness
+  now snapshots the exact persistent domain, disables frame autosave before resizing,
+  starts from deterministic default settings/window state, and restores the original
+  domain, window frame, in-memory settings/policy, and pasteboard at exit (pasteboard
+  restore is skipped if another app changed it after the harness finished). Lifecycle
+  saves are suppressed during cleanup. Native logic test sample generation records
+  failures and uses a sentinel rather than silently dropping samples, with explicit
+  sample-count assertions. The logic suite adds regression checks for goal lowering,
+  completion reconciliation, custom-symbol messaging and instructional-label color.
+- **Metadata (PD-020)** — `version.json` now states that own passwords are removed on
+  Forget, Finish, replacement, close or automatic completion, and are retained after
+  completion when Ask before forgetting is on or automatic forgetting is off.
+
+### Verification on the final 1.1.2 build
+
+- **Logic/static suite — 52/52 passed** (`LOGIC SUMMARY passed=52 failed=0`).
+- **Automated UI harness — 246/246 checks passed** (`UITEST SUMMARY passed=246 failed=0`,
+  exit 0), including new regression checks for disabled-backspace recovery, wrong
+  auto-submit + Return, overlength typing/deletion, corrected auto-submit, early
+  persistent reveal, timed reveal vs own-password focus, symbol preset persistence,
+  goal-change completion/credited progress, leaving unlimited practice, clipboard
+  timeout aging, strict-mode option disabling, non-ASCII typing input and all
+  generation controls.
+- **Harness isolation check:** pre-populated the real preference domain with custom
+  values, an extra non-sensitive key and a valid frame; ran the harness; the exported
+  domain matched byte-for-byte afterward (then the original test-machine domain was
+  restored).
+- **Browser logic self-tests — 62/62 passed** (`?selftest=1`; banner
+  `62/62 logic checks passed · 0 failed`).
+- **Browser interactive checks (Chromium/Playwright, local static server):**
+  custom-symbol checkbox ↔ preset round trip and disabled symbol controls; grouped
+  selection equals the raw password with CSS spacing intact; auto-submit wrong + Enter
+  does not double-count, extra typing/deletion does not re-submit and a corrected
+  entry auto-submits once; Allow-backspace-off clears a wrong attempt; early blind
+  memory rep → Reveal resets credit → assisted attempt earns nothing; Focused→Quick
+  goal reduction shows `2 / 5`, `40%`, 3 remaining; lowering a custom memory goal to
+  earned reps opens the completion card with stats and removes the password; leaving
+  unlimited practice completes; valid custom symbols with excluded lowercase reports
+  the generic empty-category message while excluding the custom symbols blames them.
+- **Build/signing:** `build.sh` compiles and ad-hoc signs; `codesign --verify --strict`
+  passes; sandbox-only entitlement; version 1.1.2, minimum macOS 12.0.
+
+### Known limits
+
+Unchanged from 1.1.1 (clipboard managers, best-effort memory scrubbing, JavaScript
+string zeroization, ad-hoc signing, ASCII-only own passwords, non-persisted custom
+symbol/exclusion text, no LICENSE/release asset, legacy `app.html` out of scope).
+The audit's only runtime-dependent finding (timed reveal vs own-password focus, PD-009)
+is covered by ending the reveal on overlay open plus the overlay-aware focus guard and
+a new automated harness check.

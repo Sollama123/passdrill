@@ -1,6 +1,6 @@
 import Foundation
 
-// Logic + static-source tests for Passdrill 1.1.1.
+// Logic + static-source tests for Passdrill 1.1.2.
 // These run without a window server. UI behaviour is covered separately by
 // `PASS_DRILL_UITEST=1 Passdrill.app/Contents/MacOS/Passdrill` in main.swift.
 // Nothing here prints generated passwords or secrets.
@@ -121,7 +121,13 @@ func makeEngine(visible: Int, memory: Int, options: TrainingOptions = TrainingOp
 func samples(_ policy: PasswordPolicy, _ count: Int) -> [[UInt8]] {
     var out: [[UInt8]] = []
     for _ in 0..<count {
-        if let bytes = try? PasswordGenerator.generate(policy) { out.append(bytes) }
+        do {
+            out.append(try PasswordGenerator.generate(policy))
+        } catch {
+            // Failure sentinel: never let allSatisfy pass over missing samples.
+            note("unexpected generation failure: \(error)")
+            out.append([0xFF])
+        }
     }
     return out
 }
@@ -203,15 +209,21 @@ do {
 }
 do {
     // 8
-    let a = samples(lowerOnly(24), 80).allSatisfy { $0.count == 24 && $0.allSatisfy(isLower) }
-    let b = samples(upperOnly(24), 80).allSatisfy { $0.count == 24 && $0.allSatisfy(isUpper) }
-    let c = samples(digitsOnly(24), 80).allSatisfy { $0.count == 24 && $0.allSatisfy(isDigit) }
-    let d = samples(symbolsOnly(24), 80).allSatisfy { $0.count == 24 && $0.allSatisfy(isSymbol) }
+    let la = samples(lowerOnly(24), 80)
+    let lb = samples(upperOnly(24), 80)
+    let lc = samples(digitsOnly(24), 80)
+    let ld = samples(symbolsOnly(24), 80)
+    let a = la.count == 80 && la.allSatisfy { $0.count == 24 && $0.allSatisfy(isLower) }
+    let b = lb.count == 80 && lb.allSatisfy { $0.count == 24 && $0.allSatisfy(isUpper) }
+    let c = lc.count == 80 && lc.allSatisfy { $0.count == 24 && $0.allSatisfy(isDigit) }
+    let d = ld.count == 80 && ld.allSatisfy { $0.count == 24 && $0.allSatisfy(isSymbol) }
     func combo(_ l: Bool, _ u: Bool, _ dg: Bool, _ s: Bool) -> PasswordPolicy {
         var p = PasswordPolicy(); p.length = 24; p.lowercase = l; p.uppercase = u; p.digits = dg; p.symbols = s; return p
     }
-    let e = samples(combo(true, false, false, true), 80).allSatisfy { $0.allSatisfy { isLower($0) || isSymbol($0) } }
-    let f = samples(combo(false, true, true, false), 80).allSatisfy { $0.allSatisfy { isUpper($0) || isDigit($0) } }
+    let le = samples(combo(true, false, false, true), 80)
+    let lf = samples(combo(false, true, true, false), 80)
+    let e = le.count == 80 && le.allSatisfy { $0.count == 24 && $0.allSatisfy { isLower($0) || isSymbol($0) } }
+    let f = lf.count == 80 && lf.allSatisfy { $0.count == 24 && $0.allSatisfy { isUpper($0) || isDigit($0) } }
     check("gen 8: disabled categories never appear", a && b && c && d && e && f)
 }
 do {
@@ -248,7 +260,7 @@ do {
     q.excludedCharacters = "aeiou"
     let vowels = Set("aeiou".utf8)
     let list2 = samples(q, 100)
-    let ok2 = q.validationMessage == nil && list2.allSatisfy { !$0.contains(where: { vowels.contains($0) }) && $0.allSatisfy(isLower) }
+    let ok2 = q.validationMessage == nil && list2.count == 100 && list2.allSatisfy { $0.count == 12 && !$0.contains(where: { vowels.contains($0) }) && $0.allSatisfy(isLower) }
     check("gen 10: excluded characters are never generated", ok && ok2)
 }
 do {
@@ -258,7 +270,7 @@ do {
     p.useCustomSymbols = true
     p.customSymbols = "!@#"
     let list = samples(p, 100)
-    let ok = p.validationMessage == nil && list.allSatisfy { $0.count == 12 && $0.allSatisfy { [33, 64, 35].contains($0) } }
+    let ok = p.validationMessage == nil && list.count == 100 && list.allSatisfy { $0.count == 12 && $0.allSatisfy { [33, 64, 35].contains($0) } }
     var q = p; q.customSymbols = "abc!$"
     let lettersRejected = q.validationMessage == "Custom special characters cannot include letters or numbers."
     var r = p; r.customSymbols = "   "
@@ -269,9 +281,10 @@ do {
     let asciiRejected = u.validationMessage == "Custom special characters can only contain ASCII punctuation."
     var v = p; v.customSymbols = "!!!"
     let deduped = samples(v, 20)
-    let dedupeOK = v.validationMessage == nil && deduped.allSatisfy { $0.allSatisfy { $0 == 33 } }
+    let dedupeOK = v.validationMessage == nil && deduped.count == 20 && deduped.allSatisfy { $0.count == 12 && $0.allSatisfy { $0 == 33 } }
     var w = p; w.symbolPreset = .standard; w.useCustomSymbols = false; w.customSymbols = "abc"
-    let standardIgnoresCustom = w.validationMessage == nil && samples(w, 20).allSatisfy { $0.allSatisfy(isSymbol) }
+    let standardSamples = samples(w, 20)
+    let standardIgnoresCustom = w.validationMessage == nil && standardSamples.count == 20 && standardSamples.allSatisfy { $0.count == 12 && $0.allSatisfy(isSymbol) }
     check("gen 11: custom symbol alphabet is validated, deduplicated and used exclusively", ok && lettersRejected && spacesRejected && emptyRejected && asciiRejected && dedupeOK && standardIgnoresCustom)
 }
 do {
@@ -280,11 +293,11 @@ do {
     p.lowercase = true; p.uppercase = false; p.digits = true; p.symbols = false
     p.avoidRepeatedCharacters = true
     let list = samples(p, 80)
-    let uniqueOK = p.validationMessage == nil && list.allSatisfy { $0.count == 20 && Set($0).count == 20 }
+    let uniqueOK = p.validationMessage == nil && list.count == 80 && list.allSatisfy { $0.count == 20 && Set($0).count == 20 }
     var q = lowerOnly(40)
     q.avoidConsecutiveRepeats = true
     let list2 = samples(q, 100)
-    let consecutiveOK = q.validationMessage == nil && list2.allSatisfy { bytes in
+    let consecutiveOK = q.validationMessage == nil && list2.count == 100 && list2.allSatisfy { bytes in
         if bytes.count != 40 { return false }
         for i in 1..<bytes.count where bytes[i] == bytes[i - 1] { return false }
         return true
@@ -293,7 +306,7 @@ do {
     both.avoidRepeatedCharacters = true
     both.avoidConsecutiveRepeats = true
     let list3 = samples(both, 40)
-    let bothOK = both.validationMessage == nil && list3.allSatisfy { Set($0).count == 10 && $0.count == 10 }
+    let bothOK = both.validationMessage == nil && list3.count == 40 && list3.allSatisfy { Set($0).count == 10 && $0.count == 10 }
     var impossible = digitsOnly(20)
     impossible.avoidRepeatedCharacters = true
     let impossibleMessage = impossible.validationMessage
@@ -396,6 +409,19 @@ do {
         print("DBG17 upper=\(upperOK) digits=\(digitsOK) titles=\(titlesOK) mono=\(monotonic) empty=\(empty.entropyBits) bits16=\(bits16) p32=\(p32.entropyBits) digitsBits=\(digitsBits) rep=\(repeated.entropyBits) exp=\(expectedUpper) lvl=\(StrengthLevel.forBits(bits16).rawValue) lvlTitle=\(StrengthLevel.forBits(bits16).title)")
     }
     check("gen 17: entropy and strength labels are sane (exact or labelled upper bound)", upperOK && digitsOK && titlesOK && monotonic && empty.entropyBits == 0 && StrengthLevel.forBits(bits16) == .veryStrong && StrengthLevel.forBits(bits16).title == "Very strong")
+}
+do {
+    // 18 (1.1.2): validation blames the actual empty category, not valid custom symbols.
+    var p = allCategories(12)
+    p.lowercase = true; p.uppercase = false; p.digits = false; p.symbols = true
+    p.symbolPreset = .custom; p.useCustomSymbols = true
+    p.customSymbols = "!@#"
+    p.excludedCharacters = "abcdefghijklmnopqrstuvwxyz"
+    let lowercaseGone = p.validationMessage == "An enabled character type has no characters left after exclusions."
+    var q = p
+    q.excludedCharacters = "abcdefghijklmnopqrstuvwxyz!@#"
+    let customGone = q.validationMessage == "Custom special characters are empty or entirely excluded."
+    check("gen 18: valid custom symbols do not mask another empty category", lowercaseGone && customGone)
 }
 
 // =========================================================================
@@ -660,6 +686,43 @@ do {
     let hintTitlesOK = hints.count == 6 && HintStyle.first.title == "Show first character" && HintStyle.last.title == "Show last character" && HintStyle.firstAndLast.title == "Show first and last characters" && HintStyle.groupStarts.title == "Show first character of each group" && HintStyle.reveal2.title == "Reveal for 2 seconds" && HintStyle.reveal5.title == "Reveal for 5 seconds" && Set(hints.map { $0.rawValue }).count == 6
     check("training 33: option defaults, strict-mode overrides and every hint style are pinned", defaultsOK && strictOverrides && strictReset && hintTitlesOK)
 }
+do {
+    // 34 (1.1.2): lowering goals never credits excess repetitions or misreports remaining.
+    let engine = makeEngine(visible: 5, memory: 10)
+    for _ in 0..<5 { _ = engine.attempt(correct: true, passwordVisible: true) }
+    engine.updateGoals(TrainingGoals(visible: 2, memory: 3))
+    let credited = engine.totalEarned == 2 && engine.remaining == 3 && engine.progressPercent == 40 &&
+        engine.visibleCorrect == 5 && engine.memoryCorrect == 0 && engine.creditedVisible == 2
+    _ = engine.attempt(correct: true, passwordVisible: false)
+    let afterMemory = engine.totalEarned == 3 && engine.remaining == 2 && engine.progressPercent == 60
+    let memoryExcess = makeEngine(visible: 1, memory: 3)
+    _ = memoryExcess.attempt(correct: true, passwordVisible: true)
+    _ = memoryExcess.attempt(correct: true, passwordVisible: false)
+    _ = memoryExcess.attempt(correct: true, passwordVisible: false)
+    memoryExcess.updateGoals(TrainingGoals(visible: 1, memory: 1))
+    let capped = memoryExcess.totalEarned == 2 && memoryExcess.remaining == 0 && memoryExcess.completed
+    check("training 34: lowering goals credits at most each goal and computes remaining independently", credited && afterMemory && capped)
+}
+do {
+    // 35 (1.1.2): completion is reconciled when goals or unlimited practice change.
+    let reduced = makeEngine(visible: 1, memory: 3)
+    _ = reduced.attempt(correct: true, passwordVisible: true)
+    _ = reduced.attempt(correct: true, passwordVisible: false)
+    _ = reduced.attempt(correct: true, passwordVisible: false)
+    reduced.updateGoals(TrainingGoals(visible: 1, memory: 2))
+    let reconciled = reduced.completed && reduced.remaining == 0 && reduced.progressPercent == 100
+    var unlimitedOptions = TrainingOptions()
+    unlimitedOptions.unlimitedPractice = true
+    let unlimited = makeEngine(visible: 1, memory: 1, options: unlimitedOptions)
+    _ = unlimited.attempt(correct: true, passwordVisible: true)
+    _ = unlimited.attempt(correct: true, passwordVisible: false)
+    _ = unlimited.attempt(correct: true, passwordVisible: false)
+    let staysOpen = !unlimited.completed && unlimited.remaining == 0 && unlimited.totalEarned == 2
+    unlimited.options.unlimitedPractice = false
+    unlimited.updateGoals(TrainingGoals(visible: 1, memory: 1))
+    let leavesUnlimited = unlimited.completed && unlimited.totalEarned == 2 && unlimited.remaining == 0
+    check("training 35: lowering goals to earned values and leaving unlimited practice reconcile completion", reconciled && staysOpen && leavesUnlimited)
+}
 
 // =========================================================================
 // SECURITY (34–45)
@@ -774,9 +837,9 @@ do {
     // 40
     let entKeys = matches(#"<key>([^<]+)</key>"#, in: entitlements)
     let entOnlySandbox = entKeys == ["com.apple.security.app-sandbox"] && entitlements.contains("<true/>") && !entitlements.lowercased().contains("network") && !entitlements.contains("files") && !entitlements.contains("debug") && !entitlements.contains("disable-library-validation") && !entitlements.contains("get-task-allow")
-    let plistOK = infoPlist.contains("<string>com.sollama123.passdrill</string>") && infoPlist.contains("<string>1.1.1</string>") && infoPlist.contains("<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>") && infoPlist.contains("<string>Passdrill</string>") && infoPlist.contains("<key>NSPrincipalClass</key>\n  <string>NSApplication</string>") && !infoPlist.contains("NSAppTransportSecurity") && !infoPlist.contains("NSAllowsArbitraryLoads") && !infoPlist.contains("network")
+    let plistOK = infoPlist.contains("<string>com.sollama123.passdrill</string>") && infoPlist.contains("<string>1.1.2</string>") && infoPlist.contains("<key>LSMinimumSystemVersion</key>\n  <string>12.0</string>") && infoPlist.contains("<string>Passdrill</string>") && infoPlist.contains("<key>NSPrincipalClass</key>\n  <string>NSApplication</string>") && !infoPlist.contains("NSAppTransportSecurity") && !infoPlist.contains("NSAllowsArbitraryLoads") && !infoPlist.contains("network")
     let buildOK = sourceText("build.sh").contains("--entitlements \"$NATIVE_DIR/Passdrill.entitlements\"") && sourceText("build.sh").contains("codesign --verify --strict") && sourceText("build.sh").contains("MACOSX_DEPLOYMENT_TARGET=12.0")
-    check("security 40: the app is sandbox-only (no network/file/debug entitlements) with version 1.1.1 and macOS 12 minimum", entOnlySandbox && plistOK && buildOK)
+    check("security 40: the app is sandbox-only (no network/file/debug entitlements) with version 1.1.2 and macOS 12 minimum", entOnlySandbox && plistOK && buildOK)
 }
 do {
     // 41
@@ -837,16 +900,18 @@ do {
     let timerGuards = s.contains("guard self.revealSerial == serial, self.passwordGeneration == generation else { return }")
         && s.contains("passwordGeneration &+= 1") && s.contains("activePolicy = nil")
         && s.contains("guard self.sessionActive else { return }")
-        && s.contains("revealTimer?.invalidate()\n        revealTimer = nil\n        timedRevealActive = false\n        hintCharacters = nil\n\n        for index in activePassword.indices")
-        && s.contains("if timedRevealActive {\n            endTimedReveal(restoreHidden: true)\n            focusTypingField()")
+        && s.contains("revealTimer?.invalidate()\n        revealTimer = nil\n        timedRevealActive = false\n        hintCharacters = nil\n        autoSubmitted = false\n\n        for index in activePassword.indices")
+        && s.contains("if timedRevealActive {\n            endTimedReveal(restoreHidden: true)\n            focusTypingFieldIfAllowed()")
         && s.contains("if key == \"strictMode\" && on {\n            endTimedReveal(restoreHidden: true)")
+        && s.contains("self.focusTypingFieldIfAllowed()")
+        && s.contains("private func focusTypingFieldIfAllowed()")
     let revealDoesNotCount = s.contains("engine.recordReveal(passwordVisible: false)") && engineSource.contains("guard !passwordVisible else { return }") && s.contains("engine.recordHint(passwordVisible: false)") && engineSource.contains("func recordReveal(passwordVisible: Bool)")
     if ProcessInfo.processInfo.environment["PD_DEBUG"] == "1" {
         let g1 = s.contains("guard self.revealSerial == serial, self.passwordGeneration == generation else { return }")
         let g2 = s.contains("passwordGeneration &+= 1") && s.contains("activePolicy = nil")
         let g3 = s.contains("guard self.sessionActive else { return }")
-        let g4 = s.contains("revealTimer?.invalidate()\n        revealTimer = nil\n        timedRevealActive = false\n        hintCharacters = nil\n\n        for index in activePassword.indices")
-        let g5 = s.contains("if timedRevealActive {\n            endTimedReveal(restoreHidden: true)\n            focusTypingField()")
+        let g4 = s.contains("revealTimer?.invalidate()\n        revealTimer = nil\n        timedRevealActive = false\n        hintCharacters = nil\n        autoSubmitted = false\n\n        for index in activePassword.indices")
+        let g5 = s.contains("if timedRevealActive {\n            endTimedReveal(restoreHidden: true)\n            focusTypingFieldIfAllowed()")
         let g6 = s.contains("if key == \"strictMode\" && on {\n            endTimedReveal(restoreHidden: true)") && s.contains("guard sessionActive, !activePassword.isEmpty, !settings.training.strictMode, !passwordVisible else { return }")
         let r1 = s.contains("engine.recordReveal(passwordVisible: false)") && s.contains("engine.recordHint(passwordVisible: false)")
         let r2 = engineSource.contains("guard !passwordVisible else { return }") && engineSource.contains("func recordReveal(passwordVisible: Bool)")
@@ -868,6 +933,12 @@ do {
     let forgottenMessage = s.contains("completionRemovedLabel.stringValue = \"Password removed from Passdrill.\"") && s.contains("completionTitleLabel.stringValue = \"Password forgotten.\"") && s.contains("completionTitleLabel.stringValue = \"You've got it.\"")
     let autoForget = TrainingOptions().autoForgetOnCompletion == true && TrainingOptions().askBeforeForgetting == false && TrainingOptions().confirmBeforeReplacing == true
     check("security 45: replacement asks only for practiced/copied passwords, completion asks before keeping the secret, and auto-forget is the default", confirmLogic && askNeverShowsPassword && forgottenMessage && autoForget)
+}
+do {
+    // 46 (1.1.2): small instructional labels use readable muted text, never low-contrast subtle.
+    let oldInstructional = mainSource.contains("size: 10.5, color: Palette.subtle") || mainSource.contains("symbolPresetInfoLabel.textColor = Palette.subtle")
+    let mutedInstructional = mainSource.contains("size: 10.5, color: Palette.muted") && mainSource.contains("symbolPresetInfoLabel.textColor = Palette.muted") && mainSource.contains("placeholderLabel.textColor = Palette.muted")
+    check("security 46: small instructional and symbol guidance labels avoid low-contrast subtle text", !oldInstructional && mutedInstructional)
 }
 
 // =========================================================================

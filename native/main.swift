@@ -14,6 +14,7 @@ final class TypingTextView: NSTextView {
     var allowBackspace = true
 
     var onChange: (() -> Void)?
+    var onInsert: (() -> Void)?
     var onSubmit: (() -> Void)?
     var onEscape: (() -> Void)?
     var onBlockedInput: ((String) -> Void)?
@@ -61,12 +62,17 @@ final class TypingTextView: NSTextView {
             wantsSubmit = true
             text = text.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
         }
-        let filtered = text.unicodeScalars.filter { $0.value >= 32 && $0.value != 127 && $0.value != 0x2028 && $0.value != 0x2029 }
+        let unfiltered = text
+        let filtered = text.unicodeScalars.filter { $0.value >= 32 && $0.value <= 126 }
         text = String(String.UnicodeScalarView(filtered))
+        if text != unfiltered {
+            onBlockedInput?("Use printable ASCII characters only in the typing field.")
+        }
         if !text.isEmpty {
             realText += text
             render()
             onChange?()
+            onInsert?()
         }
         if wantsSubmit { onSubmit?() }
     }
@@ -198,7 +204,7 @@ final class TypingInputView: NSView {
 
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.font = NSFont.monospacedSystemFont(ofSize: 16, weight: .regular)
-        placeholderLabel.textColor = Palette.subtle
+        placeholderLabel.textColor = Palette.muted
         placeholderLabel.isSelectable = false
         placeholderLabel.isEditable = false
         placeholderLabel.drawsBackground = false
@@ -429,6 +435,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     private var completionVisible = false
     private var pendingReplacement = false
     private var pendingReplacementIsCustom = false
+    private var autoSubmitted = false
+    private var suppressPreferenceSaves = false
 
     private var visibleGoal = 5
     private var memoryGoal = 10
@@ -437,6 +445,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     // MARK: Timers / transient state
 
     private var clipboardDeadline: Date?
+    private var clipboardCopiedAt: Date?
     private var clipboardChangeCount: Int?
     private var clipboardTimer: Timer?
     private var copyFeedbackToken = 0
@@ -625,15 +634,19 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     func windowWillClose(_ notification: Notification) {
         wipeSecretState()
         cancelAllTimers()
-        saveGeneratorSettings()
-        settings.save()
+        if !suppressPreferenceSaves {
+            saveGeneratorSettings()
+            settings.save()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         wipeSecretState()
         cancelAllTimers()
-        saveGeneratorSettings()
-        settings.save()
+        if !suppressPreferenceSaves {
+            saveGeneratorSettings()
+            settings.save()
+        }
     }
 
     // MARK: Menu
@@ -758,6 +771,16 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         lastActivity = Date()
     }
 
+    /// Timer-driven focus must never steal the first responder from an overlay.
+    private func focusTypingFieldIfAllowed() {
+        guard let window = window, window.isKeyWindow,
+              sessionActive, !completionVisible,
+              privacyCover?.isHidden ?? true,
+              confirmOverlay?.isHidden ?? true,
+              customEntryOverlay?.isHidden ?? true else { return }
+        focusTypingField()
+    }
+
     private func leaveTypingFocus() {
         guard let window = window else { return }
         if window.firstResponder === typingContainer.textView {
@@ -794,7 +817,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     }
 
     private func checkRow(_ check: NSButton, _ example: String) -> NSStackView {
-        let exampleLabel = makeLabel(example, size: 10.5, color: Palette.subtle, mono: true)
+        let exampleLabel = makeLabel(example, size: 10.5, color: Palette.muted, mono: true)
         let row = makeStack([check, makeSpacer(), exampleLabel], vertical: false, spacing: 8)
         row.orientation = .horizontal
         return row
@@ -980,7 +1003,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         customPasswordMessageLabel = makeLabel("", size: 12, weight: .medium, color: Palette.error, wrap: true)
         let hint = makeLabel(
             "Printable ASCII characters only (letters, numbers, symbols and spaces), up to 128 characters. Masked while you type.",
-            size: 10.5, color: Palette.subtle, wrap: true
+            size: 10.5, color: Palette.muted, wrap: true
         )
         let startButton = makeButton("Start practicing", target: self, action: #selector(customPasswordSubmitted(_:)), primary: true)
         let cancelButton = makeButton("Cancel", target: self, action: #selector(cancelCustomPasswordEntry(_:)))
@@ -1079,7 +1102,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
         symbolPresetPicker = makePopUp(SymbolPreset.allCases.map { $0.title }, target: self, action: #selector(symbolPresetChanged(_:)), width: 214)
         symbolPresetPicker.setAccessibilityLabel("Special character set")
-        symbolPresetInfoLabel = makeLabel("", size: 10.5, color: Palette.subtle, mono: true, wrap: true)
+        symbolPresetInfoLabel = makeLabel("", size: 10.5, color: Palette.muted, mono: true, wrap: true)
         let symbolSetRow = makeStack([makeLabel("Special character set", size: 12, color: Palette.muted), makeSpacer(), symbolPresetPicker], vertical: false, spacing: 8)
 
         customSymbolsField = makeTextField("!@#$%^&*()-_=+?", target: self, action: #selector(customSymbolsCommitted(_:)))
@@ -1088,7 +1111,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let customSymbolsStack = makeStack([
             makeLabel("Allowed special characters", size: 12, color: Palette.muted),
             customSymbolsField,
-            makeLabel("Punctuation only — no letters, digits or spaces. Duplicates are removed.", size: 10.5, color: Palette.subtle, wrap: true)
+            makeLabel("Punctuation only — no letters, digits or spaces. Duplicates are removed.", size: 10.5, color: Palette.muted, wrap: true)
         ], vertical: true, spacing: 5, alignment: .leading)
         customSymbolsRow = customSymbolsStack
 
@@ -1098,7 +1121,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let excludedStack = makeStack([
             makeLabel("Exclude specific characters", size: 12, color: Palette.muted),
             excludedField,
-            makeLabel("These characters are never generated.", size: 10.5, color: Palette.subtle, wrap: true)
+            makeLabel("These characters are never generated.", size: 10.5, color: Palette.muted, wrap: true)
         ], vertical: true, spacing: 5, alignment: .leading)
 
         advancedStack = makeStack([
@@ -1705,6 +1728,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let t = settings.training
         optionChecks["hideAfterVisible"]?.state = t.hideAfterVisible ? .on : .off
         optionChecks["resetOnMistake"]?.state = t.resetOnMistake ? .on : .off
+        optionChecks["resetOnMistake"]?.isEnabled = !t.strictMode
         optionChecks["allowBackspace"]?.state = t.allowBackspace ? .on : .off
         optionChecks["allowBackspace"]?.isEnabled = !t.strictMode
         optionChecks["autoSubmit"]?.state = t.autoSubmit ? .on : .off
@@ -1755,6 +1779,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         syncInputPermissions()
         updateRevealButtonsState()
         settings.save()
+        if completeIfGoalsMet() { return }
         refreshPracticeUI()
     }
 
@@ -1800,6 +1825,17 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         memoryGoal = goals.memory
     }
 
+    /// A goal or option edit can make the current session complete without a
+    /// new attempt (e.g. lowering a goal, or leaving unlimited practice).
+    private func completeIfGoalsMet() -> Bool {
+        guard sessionActive, !completionVisible,
+              !engine.options.unlimitedPractice,
+              engine.remaining == 0 else { return false }
+        engine.reconcileCompletion()
+        handleCompletion()
+        return true
+    }
+
     private func syncTrainingControls() {
         guard difficultyPicker != nil else { return }
         if let index = TrainingDifficulty.allCases.firstIndex(of: settings.difficulty) {
@@ -1822,6 +1858,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             updatePasswordDisplay()
             updateRevealButtonsState()
         }
+        if completeIfGoalsMet() { return }
         refreshPracticeUI()
     }
 
@@ -1967,8 +2004,12 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         if avoidConsecutiveCheck.isEnabled { currentPolicy.avoidConsecutiveRepeats = avoidConsecutiveCheck.state == .on }
         if easyTypingCheck.isEnabled { currentPolicy.easyTyping = easyTypingCheck.state == .on }
         if numbersOnlyCheck.isEnabled { currentPolicy.numbersOnly = numbersOnlyCheck.state == .on }
-        if customSymbolsCheck.isEnabled {
-            currentPolicy.symbolPreset = customSymbolsCheck.state == .on ? .custom : .standard
+        if let changed = sender as? NSButton, changed === customSymbolsCheck, customSymbolsCheck.isEnabled {
+            if customSymbolsCheck.state == .on {
+                currentPolicy.symbolPreset = .custom
+            } else if currentPolicy.symbolPreset == .custom {
+                currentPolicy.symbolPreset = .standard
+            }
         }
         if numbersOnlyCheck.state == .on && numbersOnlyCheck.isEnabled {
             currentPolicy.numbersOnly = true
@@ -2100,7 +2141,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         customSymbolsCheck.isEnabled = symbolControlsOn
         customSymbolsField.isEnabled = symbolControlsOn && currentPolicy.symbolPreset == .custom
         customSymbolsRow.isHidden = currentPolicy.symbolPreset != .custom
-        symbolPresetInfoLabel.textColor = Palette.subtle
+        symbolPresetInfoLabel.textColor = Palette.muted
         if let preset = symbolPresetPicker.selectedItem?.title {
             let list = currentPolicy.symbolPreset == .custom ? currentPolicy.customSymbols : (currentPolicy.symbolPreset.characters ?? "")
             if symbolsUsable && list.isEmpty {
@@ -2150,6 +2191,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
         generateButton.isEnabled = message == nil
         rerollButton.isEnabled = message == nil
+        cardRerollButton.isEnabled = message == nil
+        generateAnotherButton.isEnabled = message == nil
     }
 
     private func animateStrength(to value: CGFloat) {
@@ -2271,6 +2314,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         revealTimer = nil
         timedRevealActive = false
         hintCharacters = nil
+        autoSubmitted = false
 
         for index in activePassword.indices { activePassword[index] = 0 }
         activePassword.removeAll(keepingCapacity: false)
@@ -2446,7 +2490,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         guard sessionActive, !activePassword.isEmpty else { return }
         if timedRevealActive {
             endTimedReveal(restoreHidden: true)
-            focusTypingField()
+            focusTypingFieldIfAllowed()
             return
         }
         if passwordVisible {
@@ -2458,11 +2502,9 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
                 return
             }
             hintCharacters = nil
-            if engine.visibleCorrect >= engine.visibleGoal {
-                // Showing the password again after the visible reps means the
-                // next typed attempt is not blind.
-                engine.recordReveal(passwordVisible: false)
-            }
+            // Any user-requested hidden → visible transition is assistance,
+            // including during early hidden practice before the visible goal.
+            engine.recordReveal(passwordVisible: false)
             passwordVisible = true
         }
         updatePasswordDisplay()
@@ -2524,7 +2566,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
                 self.updatePasswordDisplay()
                 self.updateRevealButtonsState()
                 self.refreshPracticeUI()
-                if self.window.isKeyWindow { self.focusTypingField() }
+                self.focusTypingFieldIfAllowed()
             }
             revealTimer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -2624,6 +2666,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
     private func showConfirmOverlay() {
         guard confirmOverlay != nil else { return }
+        if timedRevealActive { endTimedReveal(restoreHidden: true) }
         confirmOverlay.isHidden = false
         root.addSubview(confirmOverlay, positioned: .above, relativeTo: nil)
         leaveTypingFocus()
@@ -2658,6 +2701,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
 
     @objc private func showOwnPasswordEntry(_ sender: Any?) {
         guard customEntryOverlay != nil else { return }
+        if timedRevealActive { endTimedReveal(restoreHidden: true) }
         customPasswordField.stringValue = ""
         customPasswordMessageLabel.stringValue = ""
         customEntryOverlay.isHidden = false
@@ -2714,6 +2758,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         clipboardTimer?.invalidate()
         clipboardTimer = nil
         clipboardDeadline = nil
+        clipboardCopiedAt = nil
         if let owned = clipboardChangeCount {
             let pasteboard = NSPasteboard.general
             if pasteboard.changeCount == owned {
@@ -2743,6 +2788,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             clipboardTimer = nil
             clipboardChangeCount = nil
             clipboardDeadline = nil
+            clipboardCopiedAt = nil
             passwordCopied = false
             clearClipboardButton?.isEnabled = false
             clipboardLabel?.stringValue = "Clipboard was changed by another app; left untouched."
@@ -2755,6 +2801,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             clipboardTimer = nil
             clipboardChangeCount = nil
             clipboardDeadline = nil
+            clipboardCopiedAt = nil
             passwordCopied = false
             clearClipboardButton?.isEnabled = false
             clipboardLabel?.stringValue = "Clipboard cleared."
@@ -2777,7 +2824,9 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         pasteboard.setString(secret, forType: .string)
         clipboardChangeCount = pasteboard.changeCount
         passwordCopied = true
-        clipboardDeadline = Date().addingTimeInterval(TimeInterval(settings.clipboardTimeout))
+        let copiedAt = Date()
+        clipboardCopiedAt = copiedAt
+        clipboardDeadline = copiedAt.addingTimeInterval(TimeInterval(settings.clipboardTimeout))
         copyButton.title = "✓ Copied"
         copyFeedbackToken &+= 1
         let token = copyFeedbackToken
@@ -2806,14 +2855,15 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         clipboardTimer = nil
         clipboardChangeCount = nil
         clipboardDeadline = nil
+        clipboardCopiedAt = nil
         passwordCopied = false
         clearClipboardButton.isEnabled = false
     }
 
     private func applyClipboardTimeout() {
         syncSettingsControls()
-        if clipboardDeadline != nil, clipboardChangeCount != nil {
-            clipboardDeadline = Date().addingTimeInterval(TimeInterval(settings.clipboardTimeout))
+        if let copiedAt = clipboardCopiedAt, clipboardChangeCount != nil {
+            clipboardDeadline = copiedAt.addingTimeInterval(TimeInterval(settings.clipboardTimeout))
             updateClipboardTick()
         }
     }
@@ -2867,6 +2917,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     private func configureTypingCallbacks() {
         let tv = typingContainer.textView
         tv.onChange = { [weak self] in self?.typedTextChanged() }
+        tv.onInsert = { [weak self] in self?.autoSubmitIfReady() }
         tv.onSubmit = { [weak self] in self?.submitAttempt() }
         tv.onEscape = { [weak self] in self?.handleEscape() }
         tv.onBlockedInput = { [weak self] message in
@@ -2886,17 +2937,19 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
     }
 
     private func typedTextChanged() {
+        autoSubmitted = false
         let text = typingContainer.textView.realText
         typingContainer.placeholderLabel.isHidden = !text.isEmpty || !sessionActive
         updateTypedCount()
-        // Auto-submit once the typed character count reaches the password
-        // length. submitAttempt() clears the field after a correct answer and
-        // ignores an empty field, so a simultaneous Return cannot double-submit.
+    }
+
+    /// Auto-submit only on an insertion that lands exactly on the target
+    /// length. Deletions and overlength edits never create attempts.
+    private func autoSubmitIfReady() {
         guard sessionActive, !completionVisible, !activePassword.isEmpty else { return }
         guard engine.options.effectiveAutoSubmit else { return }
-        if text.count >= activePassword.count {
-            submitAttempt()
-        }
+        guard typingContainer.textView.realText.count == activePassword.count else { return }
+        submitAttempt(auto: true)
     }
 
     private func updateTypedCount() {
@@ -3011,11 +3064,13 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         submitAttempt()
     }
 
-    private func submitAttempt() {
+    private func submitAttempt(auto: Bool = false) {
         guard sessionActive, !activePassword.isEmpty else { return }
         if completionVisible { return }
         if confirmOverlay != nil && !confirmOverlay.isHidden { return }
+        if customEntryOverlay != nil && !customEntryOverlay.isHidden { return }
         if let cover = privacyCover, !cover.isHidden { return }
+        if !auto && autoSubmitted { return }
 
         let tv = typingContainer.textView
         // Making an attempt during a timed reveal ends the reveal; the attempt
@@ -3081,7 +3136,9 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             flashFeedback("Correct — but that attempt used a hint or reveal, so it doesn't count. Type it from memory.", color: Palette.warning)
         case .incorrect:
             let message = mistakeMessage(typed: typed, target: target, showMistakes: engine.options.showMistakes)
-            if settings.training.strictMode {
+            // Without backspace (strict mode or Allow backspace off), keeping a
+            // wrong entry would leave the append-only field unusable.
+            if !engine.options.effectiveAllowBackspace {
                 tv.setText("")
                 typingContainer.placeholderLabel.isHidden = false
             }
@@ -3090,6 +3147,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
             if engine.options.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
         }
 
+        autoSubmitted = auto
         updatePasswordDisplay()
         syncInputPermissions()
         updateRevealButtonsState()
@@ -3112,6 +3170,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         engine.updateGoals(currentGoals())
         engine.start()
         completionVisible = false
+        autoSubmitted = false
         hideConfirmOverlay()
         passwordCard.isHidden = false
         practiceCard.isHidden = false
@@ -3138,6 +3197,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         let correct = engine.totalCorrect
         let accuracy = engine.accuracyPercent
         let mistakes = engine.totalMistakes
+        autoSubmitted = false
         if engine.options.sound { playSuccessSound() }
         if engine.options.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
 
@@ -3216,6 +3276,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NST
         engine.updateGoals(currentGoals())
         engine.start()
         completionVisible = false
+        autoSubmitted = false
         passwordCard.isHidden = false
         practiceCard.isHidden = false
         completionCard.isHidden = true
@@ -3481,6 +3542,20 @@ extension PassdrillApp {
             return NSApp.sendAction(action, to: item.target, from: item)
         }
 
+        // Isolate the harness from the user's real preferences, window frame
+        // and frame-autosave state. Everything is restored verbatim at exit.
+        suppressPreferenceSaves = true
+        let defaults = UserDefaults.standard
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.sollama123.passdrill"
+        let savedPreferenceDomain = defaults.persistentDomain(forName: bundleID)
+        let savedSettings = settings
+        let savedPolicy = currentPolicy
+        let savedWindowFrame = window.frame
+        // Disable frame autosave before any harness resize and start from a
+        // clean preference domain; the original domain is restored at exit.
+        window.setFrameAutosaveName("")
+        defaults.removePersistentDomain(forName: bundleID)
+
         // Preserve the user's pasteboard across the clipboard tests.
         let savedClipboardItems = NSPasteboard.general.pasteboardItems?.compactMap { item -> NSPasteboardItem? in
             let copy = NSPasteboardItem()
@@ -3489,6 +3564,29 @@ extension PassdrillApp {
             }
             return copy
         } ?? []
+
+        // Deterministic baseline: no pre-existing user preference can change a test.
+        settings = AppSettings()
+        currentPolicy = PasswordPolicy()
+        engine = TrainingEngine(goals: currentGoals(), options: settings.training)
+        applyGoalsMirror()
+        normalWindowFrame = nil
+        window.setContentSize(NSSize(width: 1050, height: 790))
+        window.center()
+        syncOptionChecks()
+        syncTrainingControls()
+        syncGeneratorControlsFromPolicy()
+        syncSettingsControls()
+        applyWindowLevel()
+        updateKeyboardOnlyMode()
+        updateAdvancedVisibility()
+        updateTrainingOptionsVisibility()
+        updateRevealButtonsState()
+        performGeneration(focus: false)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        hidePrivacyCover()
+        focusTypingField()
 
         let tv = typingContainer.textView
         let pb = NSPasteboard.general
@@ -3656,6 +3754,23 @@ extension PassdrillApp {
         symbolPresetPicker.selectItem(at: SymbolPreset.allCases.firstIndex(of: .standard) ?? 0)
         symbolPresetChanged(symbolPresetPicker)
         check("gen 11g: returning to Standard clears the custom error", currentPolicy.validationMessage == nil && generateButton.isEnabled)
+        // 1.1.2: unrelated generator checkboxes must not reset a chosen symbol preset.
+        uiConfigureGenerator(length: 12, lower: true, upper: true, digits: true, symbols: true)
+        symbolPresetPicker.selectItem(at: SymbolPreset.allCases.firstIndex(of: .simple) ?? 3)
+        symbolPresetChanged(symbolPresetPicker)
+        avoidRepeatedCheck.state = .on
+        generatorCheckChanged(avoidRepeatedCheck)
+        let simpleSurvives = currentPolicy.symbolPreset == .simple && symbolPresetPicker.indexOfSelectedItem == (SymbolPreset.allCases.firstIndex(of: .simple) ?? 3) && currentPolicy.activeSymbolSource == "!@#$"
+        avoidRepeatedCheck.state = .off
+        generatorCheckChanged(avoidRepeatedCheck)
+        customSymbolsCheck.state = .on
+        generatorCheckChanged(customSymbolsCheck)
+        let checkboxSelectsCustom = currentPolicy.symbolPreset == .custom && customSymbolsCheck.state == .on
+        customSymbolsCheck.state = .off
+        generatorCheckChanged(customSymbolsCheck)
+        let checkboxReturnsStandard = currentPolicy.symbolPreset == .standard && customSymbolsCheck.state == .off
+        check("gen 11h: unrelated checkbox changes preserve the selected symbol preset", simpleSurvives)
+        check("gen 11i: custom-symbol checkbox selects Custom and returns to Standard when cleared", checkboxSelectsCustom && checkboxReturnsStandard)
 
         // 12. no-repeat settings
         uiConfigureGenerator(length: 20, lower: true, upper: false, digits: true, symbols: false, avoidRepeated: true)
@@ -3688,7 +3803,7 @@ extension PassdrillApp {
         lowercaseCheck.state = .off; uppercaseCheck.state = .off; digitsCheck.state = .off; symbolsCheck.state = .off
         generatorCheckChanged(symbolsCheck)
         let beforeAllOff = activePassword
-        check("gen 13a: all categories off disables Generate with the required message", currentPolicy.validationMessage == "Choose at least one character type." && generatorMessageLabel.stringValue == "Choose at least one character type." && !generateButton.isEnabled && !rerollButton.isEnabled && activePassword == beforeAllOff)
+        check("gen 13a: all categories off disables every generation control with the required message", currentPolicy.validationMessage == "Choose at least one character type." && generatorMessageLabel.stringValue == "Choose at least one character type." && !generateButton.isEnabled && !rerollButton.isEnabled && !cardRerollButton.isEnabled && !generateAnotherButton.isEnabled && activePassword == beforeAllOff)
         performGeneration(focus: false)
         check("gen 13b: Generate is a no-op while invalid", activePassword == beforeAllOff && sessionActive)
 
@@ -3909,6 +4024,34 @@ extension PassdrillApp {
         uiAttempt(pwGroup)
         check("training 28p: an attempt after a timed reveal does not count", engine.totalEarned == 0 && !completionVisible && feedbackLabel.stringValue.contains("doesn't count"))
 
+        // 1.1.2: a persistent Reveal during early hidden practice is still assistance.
+        uiResetTrainingOptions()
+        uiSelectDifficulty(.quick)
+        uiApplyLowercasePolicy(length: 6)
+        performGeneration(focus: false)
+        let pwEarlyReveal = uiSecretString()
+        toggleVisibilityPressed(nil)                 // hide immediately, before visible reps
+        uiAttempt(pwEarlyReveal)                     // blind memory rep before visible goal
+        check("training 28q: early hidden practice can earn a memory rep before the visible goal", engine.memoryCorrect == 1 && engine.visibleCorrect == 0 && !passwordVisible && !completionVisible)
+        toggleVisibilityPressed(nil)                 // reveal while visibleCorrect < visibleGoal
+        check("training 28r: early Reveal records assistance and resets the memory combo", passwordVisible && engine.hintPending && engine.memoryCorrect == 0)
+        toggleVisibilityPressed(nil)                 // hide again
+        uiAttempt(pwEarlyReveal)
+        check("training 28s: an attempt after an early persistent reveal earns nothing", engine.totalEarned == 0 && engine.memoryCorrect == 0 && engine.visibleCorrect == 0 && !completionVisible && feedbackLabel.stringValue.contains("doesn't count"))
+
+        // 1.1.2: opening the own-password overlay cancels a timed reveal; its timer cannot steal focus.
+        uiResetTrainingOptions()
+        uiApplyLowercasePolicy(length: 8)
+        performGeneration(focus: false)
+        toggleVisibilityPressed(nil)
+        applyHint(.reveal2)
+        check("training 28t: timed reveal is active before opening the own-password overlay", timedRevealActive && passwordVisible)
+        useOwnPasswordButton.performClick(nil)
+        check("training 28u: opening own-password entry ends the timed reveal and keeps secure-field focus", !timedRevealActive && !passwordVisible && !customEntryOverlay.isHidden && customPasswordField.currentEditor() === window.firstResponder)
+        uiPump(2.3)
+        check("training 28v: the expired reveal timer never steals focus from own-password entry", !customEntryOverlay.isHidden && customPasswordField.currentEditor() === window.firstResponder && !passwordVisible)
+        cancelCustomPasswordEntry(nil)
+
         // 44. old reveal timers cannot restore forgotten passwords
         uiResetTrainingOptions()
         uiApplyLowercasePolicy(length: 8)
@@ -3942,7 +4085,7 @@ extension PassdrillApp {
         tv.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
         check("training 29e: backspace works again when allowed", tv.realText == "ab")
         uiSetOption("strictMode", true)
-        check("training 29f: strict mode forces backspace off and disables hints", engine.options.effectiveAllowBackspace == false && tv.allowBackspace == false && optionChecks["allowBackspace"]?.isEnabled == false && hintButton.isEnabled == false)
+        check("training 29f: strict mode forces backspace off and disables hints", engine.options.effectiveAllowBackspace == false && tv.allowBackspace == false && optionChecks["allowBackspace"]?.isEnabled == false && optionChecks["resetOnMistake"]?.isEnabled == false && hintButton.isEnabled == false)
         toggleVisibilityPressed(nil)                 // hide while strict
         check("training 29g: strict mode disables Reveal while hidden", !passwordVisible && revealButton.isEnabled == false)
         pb.clearContents(); pb.setString(pwPaste, forType: .string)
@@ -3952,7 +4095,24 @@ extension PassdrillApp {
         uiClearTyping(); uiType("abc"); uiSubmitViaReturn()
         check("training 29i: strict mode clears the input after a mistake", tv.realText.isEmpty && engine.totalEarned == 0 && engine.totalMistakes == 1)
         uiSetOption("strictMode", false)
-        check("training 29j: leaving strict mode restores the option checkbox", optionChecks["allowBackspace"]?.isEnabled == true && tv.allowBackspace == true)
+        check("training 29j: leaving strict mode restores the option checkboxes", optionChecks["allowBackspace"]?.isEnabled == true && optionChecks["resetOnMistake"]?.isEnabled == true && tv.allowBackspace == true)
+
+        // 1.1.2: wrong attempts clear when backspace is off (not only in strict mode).
+        uiResetTrainingOptions()
+        uiSelectDifficulty(.custom)
+        settings.customVisible = 1
+        settings.customMemory = 2
+        syncTrainingControls()
+        uiApplyLowercasePolicy(length: 6)
+        performGeneration(focus: false)
+        let pwNoBackspace = uiSecretString()
+        let wrongNoBackspace = pwNoBackspace == "zzzzzz" ? "yyyyyy" : "zzzzzz"
+        uiSetOption("allowBackspace", false)
+        uiAttempt(wrongNoBackspace)
+        check("training 29k: a wrong attempt clears when Allow backspace is off even outside strict mode", tv.realText.isEmpty && engine.totalMistakes == 1 && !settings.training.strictMode && !engine.options.effectiveAllowBackspace)
+        uiAttempt(pwNoBackspace)
+        check("training 29l: a fresh attempt is possible immediately after that cleared mistake", engine.visibleCorrect == 1 && engine.totalEarned == 1 && !completionVisible && tv.realText.isEmpty)
+        uiSetOption("allowBackspace", true)
 
         // 30. auto-submit without double-submitting
         uiResetTrainingOptions()
@@ -3992,6 +4152,21 @@ extension PassdrillApp {
             tv.insertText(String(character), replacementRange: NSRange(location: 0, length: 0))
         }
         check("training 30f: wrong auto-submitted entry counts as a single mistake", engine.totalAttempts == 1 && engine.totalMistakes == 1 && engine.totalEarned == 0 && !completionVisible)
+        // 1.1.2: Return and overlength editing cannot multiply a wrong auto-submit.
+        uiSubmitViaReturn()
+        check("training 30g: Return immediately after a wrong auto-submit does not count twice", engine.totalAttempts == 1 && engine.totalMistakes == 1 && tv.realText == wrongSix)
+        tv.insertText("X", replacementRange: NSRange(location: 0, length: 0))
+        tv.insertText("Y", replacementRange: NSRange(location: 0, length: 0))
+        check("training 30h: typing past the target after a wrong auto-submit does not auto-submit again", engine.totalAttempts == 1 && engine.totalMistakes == 1 && tv.realText == wrongSix + "XY")
+        tv.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        tv.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        check("training 30i: deleting after a wrong auto-submit does not auto-submit again", engine.totalAttempts == 1 && engine.totalMistakes == 1 && tv.realText == wrongSix)
+        for _ in 0..<6 { tv.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        check("training 30j: clearing the wrong entry does not itself submit", engine.totalAttempts == 1 && tv.realText.isEmpty)
+        for character in pwAuto2 {
+            tv.insertText(String(character), replacementRange: NSRange(location: 0, length: 0))
+        }
+        check("training 30k: a corrected entry auto-submits exactly once", engine.totalAttempts == 2 && engine.totalCorrect == 1 && engine.totalMistakes == 1 && engine.visibleCorrect == 1 && tv.realText.isEmpty && !completionVisible)
 
         // typing visibility option
         uiResetTrainingOptions()
@@ -4008,6 +4183,10 @@ extension PassdrillApp {
         check("training: typed character counter starts at zero", charCountLabel.stringValue == "0 / 6 characters")
         uiType("ab")
         check("training: typed character counter reflects input length", charCountLabel.stringValue == "2 / 6 characters")
+        uiClearTyping()
+        // 1.1.2: non-ASCII practice input is rejected explicitly instead of producing contradictory byte counts.
+        uiType("abcdeé")
+        check("training: non-ASCII practice input is rejected with an ASCII-only message", tv.realText == "abcde" && charCountLabel.stringValue == "5 / 6 characters" && feedbackLabel.stringValue == "Use printable ASCII characters only in the typing field.")
         uiClearTyping()
         uiAttempt("abc")
         check("training: wrong-length attempt reports the exact shortfall", feedbackLabel.stringValue == "Your password is 3 characters too short.")
@@ -4065,6 +4244,47 @@ extension PassdrillApp {
         uiAttempt(pwStats)                    // memory 2 → complete
         check("training 33: completion shows aggregate stats and no password", completionVisible && completionStatsLabel.stringValue.contains("3 correct repetitions") && completionStatsLabel.stringValue.contains("75% accuracy") && completionStatsLabel.stringValue.contains("1 mistake") && !completionStatsLabel.stringValue.contains(pwStats) && !completionRemovedLabel.stringValue.contains(pwStats) && activePassword.isEmpty && passwordField.attributedStringValue.string == "—" && tv.realText.isEmpty)
 
+        // 1.1.2: goal changes credit earned reps correctly and reconcile completion.
+        uiResetTrainingOptions()
+        uiApplyLowercasePolicy(length: 6)
+        uiSelectDifficulty(.focused)
+        performGeneration(focus: false)
+        let pwGoalChange = uiSecretString()
+        for _ in 0..<5 { uiAttempt(pwGoalChange) }     // 5 visible reps, no memory reps
+        check("training 36a: setup has five visible reps and no memory reps", engine.visibleCorrect == 5 && engine.memoryCorrect == 0 && !passwordVisible && !completionVisible)
+        uiSelectDifficulty(.quick)                     // now 2 visible + 3 memory
+        check("training 36b: lowering goals credits at most earned totals and reports the true remainder", engine.totalEarned == 2 && engine.remaining == 3 && engine.progressPercent == 40 && repsLabel.stringValue == "2 / 5" && remainingStatLabel.stringValue == "3" && progressPercentLabel.stringValue == "40%" && !completionVisible)
+
+        uiResetTrainingOptions()
+        uiSelectDifficulty(.custom)
+        settings.customVisible = 1
+        settings.customMemory = 3
+        syncTrainingControls()
+        uiApplyLowercasePolicy(length: 6)
+        performGeneration(focus: false)
+        let pwGoalDone = uiSecretString()
+        uiAttempt(pwGoalDone)                          // visible 1
+        uiAttempt(pwGoalDone)                          // memory 1
+        uiAttempt(pwGoalDone)                          // memory 2
+        check("training 36c: one visible and two memory reps are earned before lowering the goal", !completionVisible && engine.visibleCorrect == 1 && engine.memoryCorrect == 2)
+        changeCustomMemory(-1)                         // memory goal 3 → 2 (already earned)
+        check("training 36d: lowering a goal to already-earned reps completes immediately", completionVisible && !sessionActive && activePassword.isEmpty && completionTitleLabel.stringValue == "You've got it." && completionStatsLabel.stringValue.contains("3 correct repetitions") && completionRemovedLabel.stringValue == "Password removed from Passdrill.")
+
+        uiResetTrainingOptions()
+        uiSetOption("unlimitedPractice", true)
+        uiSelectDifficulty(.custom)
+        settings.customVisible = 1
+        settings.customMemory = 1
+        syncTrainingControls()
+        uiApplyLowercasePolicy(length: 6)
+        performGeneration(focus: false)
+        let pwOffUnlimited = uiSecretString()
+        uiAttempt(pwOffUnlimited)                      // visible 1
+        uiAttempt(pwOffUnlimited)                      // memory 1; goal reached
+        check("training 36e: unlimited practice remains active with zero remaining", !completionVisible && sessionActive && engine.remaining == 0 && engine.totalEarned == 2)
+        uiSetOption("unlimitedPractice", false)
+        check("training 36f: leaving unlimited practice after reaching the goal completes and forgets", completionVisible && !sessionActive && activePassword.isEmpty && completionTitleLabel.stringValue == "You've got it." && completionRemovedLabel.stringValue == "Password removed from Passdrill.")
+
         // ---------------------------------------------------------------
         // Clipboard
         // ---------------------------------------------------------------
@@ -4106,6 +4326,29 @@ extension PassdrillApp {
         check("clipboard 34e: host-only pasteboard preparation is available", probeBoard.string(forType: .string) == "x")
         probeBoard.clearContents()
         probeBoard.releaseGlobally()
+
+        // 1.1.2: changing expiry uses the original copy time, not "now".
+        performGeneration(focus: false)
+        let timeout20 = AppSettings.clipboardOptions.firstIndex(of: 20) ?? 1
+        let timeout10 = AppSettings.clipboardOptions.firstIndex(of: 10) ?? 0
+        let timeout30 = AppSettings.clipboardOptions.firstIndex(of: 30) ?? 2
+        clipboardTimeoutPicker.selectItem(at: timeout20)
+        clipboardTimeoutChanged(clipboardTimeoutPicker)
+        copyPressed(nil)
+        clipboardCopiedAt = Date().addingTimeInterval(-15)
+        clipboardTimeoutPicker.selectItem(at: timeout10)
+        clipboardTimeoutChanged(clipboardTimeoutPicker)
+        check("clipboard 34f: shortening expiry below the copy's elapsed age clears it immediately", pb.string(forType: .string) == nil && clipboardChangeCount == nil && clipboardLabel.stringValue == "Clipboard cleared." && !passwordCopied)
+        copyPressed(nil)
+        clipboardCopiedAt = Date().addingTimeInterval(-15)
+        clipboardTimeoutPicker.selectItem(at: timeout30)
+        clipboardTimeoutChanged(clipboardTimeoutPicker)
+        let remainingAfterExtend = clipboardDeadline?.timeIntervalSinceNow ?? 0
+        check("clipboard 34g: extending expiry preserves the copy's elapsed age", remainingAfterExtend > 13 && remainingAfterExtend <= 15.5 && clipboardLabel.stringValue.hasPrefix("Clipboard clears in "))
+        clearClipboardPressed(nil)
+        clipboardTimeoutPicker.selectItem(at: timeout20)
+        clipboardTimeoutChanged(clipboardTimeoutPicker)
+        forgetPressed(nil)
 
         // ---------------------------------------------------------------
         // Replacement flow
@@ -4416,12 +4659,12 @@ extension PassdrillApp {
         windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
         check("security 37/38: closing removes the active password, labels, input and clipboard copy", activePassword.isEmpty && !sessionActive && pb.string(forType: .string) == nil && clipboardChangeCount == nil && tv.realText.isEmpty && passwordField.attributedStringValue.string == "—" && completionCard.isHidden)
         check("custom 11: closing the window also closes and clears an in-progress own-password entry", customEntryOverlay.isHidden && customPasswordField.stringValue.isEmpty && customPasswordMessageLabel.stringValue.isEmpty && confirmOverlay.isHidden)
+        let harnessEndPasteboardChangeCount = pb.changeCount
 
         // Relaunch audit: prefs hold only non-sensitive values
         uiApplyLowercasePolicy(length: 16)
         performGeneration(focus: false)
         let auditSecret = uiSecretString()
-        let defaults = UserDefaults.standard
         let prefix = "passdrill.pref."
         var unexpectedPref = false
         var secretFound = false
@@ -4457,19 +4700,24 @@ extension PassdrillApp {
         check("privacy: cover hides when the app becomes active again", privacyCover.isHidden == true)
 
         // ---------------------------------------------------------------
-        // Cleanup: restore pasteboard, default preferences, remove autosave frame
+        // Cleanup: restore pasteboard only if no other app changed it, and
+        // restore the exact original preference domain and window frame.
         // ---------------------------------------------------------------
         clipboardTimer?.invalidate(); clipboardTimer = nil
-        clipboardChangeCount = nil; clipboardDeadline = nil
-        pb.clearContents()
-        if !savedClipboardItems.isEmpty { _ = pb.writeObjects(savedClipboardItems) }
+        clipboardChangeCount = nil; clipboardDeadline = nil; clipboardCopiedAt = nil
+        if pb.changeCount == harnessEndPasteboardChangeCount {
+            pb.clearContents()
+            if !savedClipboardItems.isEmpty { _ = pb.writeObjects(savedClipboardItems) }
+        }
         settingsWindow?.close()
-        let clean = AppSettings()
-        settings = clean
-        currentPolicy = PasswordPolicy()
-        clean.save()
-        defaults.removeObject(forKey: "NSWindow Frame PassdrillMainWindow")
-        defaults.removeObject(forKey: "NSWindow Frame Passdrill Settings")
+        settings = savedSettings
+        currentPolicy = savedPolicy
+        window.setFrame(savedWindowFrame, display: false)
+        if let saved = savedPreferenceDomain {
+            defaults.setPersistentDomain(saved, forName: bundleID)
+        } else {
+            defaults.removePersistentDomain(forName: bundleID)
+        }
         _ = (originalAutoHide, auditSecret, pwOld, pwNew, pwClip, pw64, pwStats, pwAsk, pwHint, pwReveal, pwGroup, pwHidden, pwNon, pwSeq, pwRestart, pwUnlimited, pwAuto, pwAuto2, pwZeroVisible, pwQuick, pwPaste)
 
         print("UITEST SUMMARY passed=\(passed) failed=\(failed)")

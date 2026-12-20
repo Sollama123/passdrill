@@ -380,6 +380,7 @@ details[open] > summary { margin-bottom: 7px; }
 }
 .password.large { font-size: clamp(30px,3vw,42px); }
 .password.masked { color: var(--muted); letter-spacing: .06em; }
+.password .pw-group + .pw-group { margin-left: .5ch; }
 .password .upper { color: #BEA8FF; }
 .password .number { color: #7DB8FF; }
 .password .symbol { color: #FFB068; }

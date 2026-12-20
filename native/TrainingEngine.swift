@@ -128,8 +128,13 @@ final class TrainingEngine {
     }
 
     var totalGoal: Int { visibleGoal + memoryGoal }
-    var totalEarned: Int { visibleCorrect + memoryCorrect }
-    var remaining: Int { max(0, totalGoal - totalEarned) }
+    /// Goal-credited repetitions. Raw counters may exceed a goal after it is
+    /// lowered or in unlimited practice; displays never show excess credit.
+    var creditedVisible: Int { min(visibleCorrect, visibleGoal) }
+    var creditedMemory: Int { min(memoryCorrect, memoryGoal) }
+    var totalEarned: Int { creditedVisible + creditedMemory }
+    var remaining: Int { max(0, visibleGoal - visibleCorrect) + max(0, memoryGoal - memoryCorrect) }
+    var hasReachedGoals: Bool { visibleCorrect >= visibleGoal && memoryCorrect >= memoryGoal }
     var progress: Double {
         guard totalGoal > 0 else { return 0 }
         return min(1, Double(totalEarned) / Double(totalGoal))
@@ -140,9 +145,15 @@ final class TrainingEngine {
         return Int((Double(totalCorrect) / Double(totalAttempts) * 100).rounded())
     }
 
+    /// Reconciles completion after goals or options change outside an attempt.
+    func reconcileCompletion() {
+        completed = hasReachedGoals && !options.unlimitedPractice
+    }
+
     func updateGoals(_ goals: TrainingGoals) {
         visibleGoal = max(0, goals.visible)
         memoryGoal = max(1, goals.memory)
+        reconcileCompletion()
     }
 
     /// Start (or restart) practice with the current goals. Does not touch the secret.

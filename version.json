@@ -1,13 +1,13 @@
 {
   "name": "Passdrill",
-  "version": "1.1.1",
-  "date": "2026-12-18",
+  "version": "1.1.2",
+  "date": "2026-12-19",
   "url": "https://sollama123.github.io/passdrill/",
-  "download": "https://github.com/Sollama123/passdrill/releases/download/v1.1.1/Passdrill.zip",
+  "download": "https://github.com/Sollama123/passdrill/releases/download/v1.1.2/Passdrill.zip",
   "notes": [
     "Native macOS password trainer built with Swift and AppKit — no web view, no network.",
     "Generate customizable passwords (6–64 characters, presets, toggles, exclusions, live entropy meter) or type your own password to memorize.",
-    "Own passwords stay in memory only: masked entry, never saved, logged or sent; erased on forget, completion, replacement or close.",
+    "Own passwords are held in memory only: masked entry, never saved, logged or sent. They are removed on Forget, Finish, replacement, close, or automatic completion. When Ask before forgetting is on or automatic forgetting is off, a completed password stays until you choose Forget or keep practicing.",
     "Configurable practice: visible and memory repetitions, hint styles, timed reveals, strict mode, auto-submit and unlimited practice.",
     "Passwords are shown continuously by default (no spaces); optional grouping and color coding live in Display. Clipboard copies clear on a timer and a privacy cover hides the app when you switch away.",
     "Sandboxed, ad-hoc signed, and offline. Requires macOS 12 or later."

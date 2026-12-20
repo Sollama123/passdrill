@@ -81,7 +81,7 @@
     }
 
     get activeSymbolSource() {
-      return this.symbolPreset === 5 || this.useCustomSymbols
+      return this.symbolPreset === 5
         ? this.customSymbols
         : SymbolPreset[this.symbolPreset][1];
     }
@@ -92,7 +92,7 @@
     }
 
     get customSymbolsMessage() {
-      if (!(this.symbolPreset === 5 || this.useCustomSymbols) ||
+      if (this.symbolPreset !== 5 ||
           !this.symbols || this.easyTyping || this.numbersOnly) return null;
 
       for (const b of bytes(this.customSymbols)) {
@@ -157,9 +157,12 @@
       if (groups.some(group => !group.length)) {
         if (this.numbersOnly)
           return "Numbers are unavailable after exclusions. Review the excluded characters.";
-        if (this.symbols && !this.easyTyping &&
-            (this.symbolPreset === 5 || this.useCustomSymbols))
-          return "Custom special characters are empty or entirely excluded.";
+        if (this.symbols && !this.easyTyping && this.symbolPreset === 5) {
+          const customGroup = this.filtered(this.activeSymbolSource)
+            .filter(b => !PasswordPolicy.isAlphanumeric(b));
+          if (!customGroup.length)
+            return "Custom special characters are empty or entirely excluded.";
+        }
         return "An enabled character type has no characters left after exclusions.";
       }
 
@@ -381,15 +384,33 @@
     updateGoals(goals) {
       this.visibleGoal = Math.max(0, goals.visible);
       this.memoryGoal = Math.max(1, goals.memory);
+      this.reconcileCompletion();
     }
 
     get totalGoal() { return this.visibleGoal + this.memoryGoal; }
-    get totalEarned() { return this.visibleCorrect + this.memoryCorrect; }
-    get remaining() { return Math.max(0, this.totalGoal - this.totalEarned); }
+    // Goal-credited repetitions; raw counters may exceed a lowered goal or
+    // accumulate beyond the goal in unlimited practice.
+    get totalEarned() {
+      return Math.min(this.visibleCorrect, this.visibleGoal) +
+        Math.min(this.memoryCorrect, this.memoryGoal);
+    }
+    get remaining() {
+      return Math.max(0, this.visibleGoal - this.visibleCorrect) +
+        Math.max(0, this.memoryGoal - this.memoryCorrect);
+    }
+    get hasReachedGoals() {
+      return this.visibleCorrect >= this.visibleGoal &&
+        this.memoryCorrect >= this.memoryGoal;
+    }
     get progress() { return this.totalGoal > 0 ? Math.min(1, this.totalEarned / this.totalGoal) : 0; }
     get progressPercent() { return Math.round(this.progress * 100); }
     get accuracyPercent() {
       return this.totalAttempts ? Math.round(this.totalCorrect / this.totalAttempts * 100) : 100;
+    }
+
+    reconcileCompletion() {
+      this.completed = this.hasReachedGoals && !this.options.unlimitedPractice;
+      return this.completed;
     }
 
     start() {
@@ -588,7 +609,14 @@
     });
 
     $("short-warning").hidden = policy.length >= 16;
-    $("custom-symbol-box").hidden = !(policy.useCustomSymbols || policy.symbolPreset === 5);
+    policy.useCustomSymbols = policy.symbolPreset === 5;
+    $("symbol-preset").value = String(policy.symbolPreset);
+    $("useCustomSymbols").checked = policy.useCustomSymbols;
+    $("custom-symbol-box").hidden = !policy.useCustomSymbols;
+    const symbolsUsable = policy.symbols && !policy.numbersOnly && !policy.easyTyping;
+    $("symbol-preset").disabled = !symbolsUsable;
+    $("useCustomSymbols").disabled = !symbolsUsable;
+    $("custom-symbols").disabled = !symbolsUsable || !policy.useCustomSymbols;
     setText("symbol-preview", policy.activeSymbolSource);
 
     for (const button of document.querySelectorAll("[data-generate]"))
@@ -657,6 +685,12 @@
       if (timedReveal) stopReveal();
       closeHintMenu();
     }
+    if (active && !completionVisible && engine.remaining === 0 &&
+        !options.unlimitedPractice) {
+      engine.reconcileCompletion();
+      showCompletion();
+      return;
+    }
     render();
   }
 
@@ -676,12 +710,16 @@
     display.setAttribute("aria-label", visible ? "Password, visible" : "Password, hidden");
 
     const fragment = document.createDocumentFragment();
+    let group = fragment;
     for (let i = 0; i < secret.length; i++) {
-      if (grouping && i && i % grouping === 0)
-        fragment.append(document.createTextNode(" "));
+      if (grouping && i % grouping === 0) {
+        group = document.createElement("span");
+        group.className = "pw-group";
+        fragment.append(group);
+      }
 
       if (!visible && !hintedIndices?.has(i)) {
-        fragment.append(document.createTextNode("•"));
+        group.append(document.createTextNode("•"));
         continue;
       }
 
@@ -693,9 +731,9 @@
           /[A-Z]/.test(char) ? "upper" :
           /[a-z]/.test(char) ? "lower" :
           /[0-9]/.test(char) ? "number" : "symbol";
-        fragment.append(span);
+        group.append(span);
       } else {
-        fragment.append(document.createTextNode(char));
+        group.append(document.createTextNode(char));
       }
     }
     display.append(fragment);
@@ -997,7 +1035,7 @@
       feedback("Correct — but that attempt used a hint or reveal, so it doesn't count. Type it from memory.", "warning");
     } else {
       feedback(mistakeMessage(typed, target, options.showMistakes), "error");
-      if (options.strictMode) clearInput();
+      if (!options.effectiveAllowBackspace) clearInput();
     }
 
     lastAutoValue = auto;
@@ -1019,8 +1057,8 @@
     } else if (visible) {
       visible = false;
     } else {
-      if (engine.visibleCorrect >= engine.visibleGoal)
-        engine.recordReveal(false);
+      // Any user-requested hidden → visible transition is assistance.
+      engine.recordReveal(false);
       visible = true;
     }
     feedback();
@@ -1103,7 +1141,13 @@
     $("strength-meter").append(document.createElement("i"));
 
   const policyChange = (key, value) => {
-    policy[key] = value;
+    if (key === "useCustomSymbols") {
+      if (value) policy.symbolPreset = 5;
+      else if (policy.symbolPreset === 5) policy.symbolPreset = 0;
+      policy.useCustomSymbols = policy.symbolPreset === 5;
+    } else {
+      policy[key] = value;
+    }
     updatePolicy();
   };
 
@@ -1132,7 +1176,6 @@
   $("symbol-preset").onchange = event => {
     policy.symbolPreset = Number(event.target.value);
     policy.useCustomSymbols = policy.symbolPreset === 5;
-    $("useCustomSymbols").checked = policy.useCustomSymbols;
     updatePolicy();
   };
   $("custom-symbols").oninput = event => {
@@ -1263,8 +1306,10 @@
   function inputChanged(event) {
     lastAutoValue = false;
     updateCounter();
-    if (!event.isComposing && active && options.effectiveAutoSubmit &&
-        typing.value.length >= secret.length) submit(true);
+    const inputType = event?.inputType || "";
+    const deletion = inputType.startsWith("delete");
+    if (!event?.isComposing && !deletion && active && options.effectiveAutoSubmit &&
+        typing.value.length === secret.length) submit(true);
   }
   typing.addEventListener("input", inputChanged);
   typing.addEventListener("compositionend", event => {
@@ -1447,6 +1492,7 @@
       [{ numbersOnly: true, excludedCharacters: "0123456789" }, "Numbers are unavailable after exclusions. Review the excluded characters."],
       [{ ...onlySymbols, excludedCharacters: SymbolPreset[0][1] }, "An enabled character type has no characters left after exclusions."],
       [{ symbolPreset: 5, customSymbols: "" }, "Custom special characters are empty or entirely excluded."],
+      [{ lowercase: true, uppercase: false, digits: false, symbols: true, symbolPreset: 5, customSymbols: "!@#", excludedCharacters: "abcdefghijklmnopqrstuvwxyz" }, "An enabled character type has no characters left after exclusions."],
       [{ symbolPreset: 5, customSymbols: "a!" }, "Custom special characters cannot include letters or numbers."],
       [{ symbolPreset: 5, customSymbols: " !" }, "Custom special characters cannot contain spaces or line breaks."],
       [{ symbolPreset: 5, customSymbols: "é!" }, "Custom special characters can only contain ASCII punctuation."],
@@ -1612,6 +1658,28 @@
       e.attempt(true, true);
       e.updateGoals({ visible: 5, memory: 10 });
       return e.totalEarned === 1 && e.remaining === 14;
+    });
+    test("Goal decrease credits at most each goal", () => {
+      const e = new TrainingEngine({ visible: 5, memory: 10 });
+      for (let i = 0; i < 5; i++) e.attempt(true, true);
+      e.updateGoals({ visible: 2, memory: 3 });
+      const first = e.totalEarned === 2 && e.remaining === 3 && e.progressPercent === 40;
+      e.attempt(true, false);
+      return first && e.totalEarned === 3 && e.remaining === 2 && e.progressPercent === 60;
+    });
+    test("Goal decrease reconciles completion", () => {
+      const e = new TrainingEngine({ visible: 1, memory: 3 });
+      e.attempt(true, true); e.attempt(true, false); e.attempt(true, false);
+      e.updateGoals({ visible: 1, memory: 2 });
+      return e.completed && e.remaining === 0 && e.progressPercent === 100;
+    });
+    test("Leaving unlimited practice reconciles completion", () => {
+      const e = quick({ unlimitedPractice: true });
+      for (let i = 0; i < 6; i++) e.attempt(true, false);
+      const open = !e.completed && e.remaining === 0 && e.totalEarned === 5;
+      e.options.unlimitedPractice = false;
+      e.updateGoals({ visible: 2, memory: 3 });
+      return open && e.completed && e.totalEarned === 5 && e.remaining === 0;
     });
     test("Mistake messages", () =>
       mistakeMessage("a", "abc", true) === "Your password is 2 characters too short." &&

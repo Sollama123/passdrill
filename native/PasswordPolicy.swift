@@ -179,7 +179,10 @@ struct PasswordPolicy: Equatable {
                 return "Numbers are unavailable after exclusions. Review the excluded characters."
             }
             if symbols && !easyTyping && (symbolPreset == .custom || useCustomSymbols) {
-                return "Custom special characters are empty or entirely excluded."
+                let customGroup = filtered(activeSymbolSource).filter { !PasswordPolicy.isAlphanumeric($0) }
+                if customGroup.isEmpty {
+                    return "Custom special characters are empty or entirely excluded."
+                }
             }
             return "An enabled character type has no characters left after exclusions."
         }

@@ -9,9 +9,9 @@
 ![macOS](https://img.shields.io/badge/macOS-12%2B-1C1C23)
 ![Swift](https://img.shields.io/badge/Swift-5%2B-F05138)
 ![AppKit](https://img.shields.io/badge/UI-AppKit-B8A5FF)
-![Version](https://img.shields.io/badge/version-1.1.1-B8A5FF)
-![Logic checks](https://img.shields.io/badge/logic-48%2F48-82E0AC)
-![UI checks](https://img.shields.io/badge/UI_checks-222%2F222-82E0AC)
+![Version](https://img.shields.io/badge/version-1.1.2-B8A5FF)
+![Logic checks](https://img.shields.io/badge/logic-52%2F52-82E0AC)
+![UI checks](https://img.shields.io/badge/UI_checks-246%2F246-82E0AC)
 ![Network](https://img.shields.io/badge/network-none-82E0AC)
 
 [Website](https://sollama123.github.io/passdrill/) ·
@@ -301,12 +301,13 @@ PASS_DRILL_UITEST=1 \
 
 The UI harness is environment-gated and inert during normal use.
 
-### Recorded v1.1.1 results
+### Recorded v1.1.2 results
 
 | Suite | Result |
 |---|---:|
-| Logic and static checks | **48/48 passed** |
-| Automated UI checks | **222/222 passed** |
+| Logic and static checks | **52/52 passed** |
+| Automated UI checks | **246/246 passed** |
+| Browser logic self-tests | **62/62 passed** |
 
 See [RECOVERY_REPORT.md](RECOVERY_REPORT.md) for the project history,
 testing notes and documented limitations.
@@ -391,10 +392,10 @@ or a reliable password recovery strategy.
 
 ## History
 
-**Version 1.1.1 · 2026-12-18**
+**Version 1.1.2 · 2026-12-19**
 
 See the [recovery report](RECOVERY_REPORT.md) for the original project
-history, v1.1.0 and v1.1.1 changes, test results and limits.
+history, v1.1.0, v1.1.1 and v1.1.2 changes, test results and limits.
 
 ---
 
