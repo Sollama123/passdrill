@@ -1,201 +1,219 @@
+import Carbon.HIToolbox
 import Cocoa
 
-// MARK: - Palette (Passdrill's own, independent of any other app)
-
-enum Palette {
-    static let background = NSColor(srgbRed: 17 / 255, green: 17 / 255, blue: 21 / 255, alpha: 1)
-    static let card = NSColor(srgbRed: 28 / 255, green: 28 / 255, blue: 35 / 255, alpha: 1)
-    static let raised = NSColor(srgbRed: 37 / 255, green: 37 / 255, blue: 46 / 255, alpha: 1)
-    static let border = NSColor(srgbRed: 49 / 255, green: 49 / 255, blue: 61 / 255, alpha: 1)
-    static let text = NSColor(srgbRed: 241 / 255, green: 240 / 255, blue: 247 / 255, alpha: 1)
-    static let muted = NSColor(srgbRed: 158 / 255, green: 157 / 255, blue: 174 / 255, alpha: 1)
-    static let subtle = NSColor(srgbRed: 112 / 255, green: 112 / 255, blue: 128 / 255, alpha: 1)
-    static let accent = NSColor(srgbRed: 184 / 255, green: 165 / 255, blue: 1, alpha: 1)
-    static let accentDim = NSColor(srgbRed: 184 / 255, green: 165 / 255, blue: 1, alpha: 0.22)
-    static let success = NSColor(srgbRed: 130 / 255, green: 224 / 255, blue: 172 / 255, alpha: 1)
-    static let error = NSColor(srgbRed: 1, green: 139 / 255, blue: 147 / 255, alpha: 1)
-    static let warning = NSColor(srgbRed: 1, green: 184 / 255, blue: 107 / 255, alpha: 1)
-    static let uppercase = NSColor(srgbRed: 190 / 255, green: 168 / 255, blue: 1, alpha: 1)
-    static let number = NSColor(srgbRed: 125 / 255, green: 184 / 255, blue: 1, alpha: 1)
-    static let symbol = NSColor(srgbRed: 1, green: 176 / 255, blue: 104 / 255, alpha: 1)
-    static let lowercase = NSColor(srgbRed: 241 / 255, green: 240 / 255, blue: 247 / 255, alpha: 1)
-
-    static func strength(_ level: StrengthLevel) -> NSColor {
-        switch level {
-        case .veryWeak: return NSColor(srgbRed: 1, green: 107 / 255, blue: 107 / 255, alpha: 1)
-        case .weak: return NSColor(srgbRed: 1, green: 159 / 255, blue: 67 / 255, alpha: 1)
-        case .fair: return NSColor(srgbRed: 1, green: 209 / 255, blue: 102 / 255, alpha: 1)
-        case .good: return NSColor(srgbRed: 167 / 255, green: 227 / 255, blue: 124 / 255, alpha: 1)
-        case .strong: return NSColor(srgbRed: 111 / 255, green: 220 / 255, blue: 140 / 255, alpha: 1)
-        case .veryStrong: return NSColor(srgbRed: 63 / 255, green: 212 / 255, blue: 196 / 255, alpha: 1)
-        case .excellent: return NSColor(srgbRed: 180 / 255, green: 140 / 255, blue: 1, alpha: 1)
-        case .exceptional: return NSColor(srgbRed: 215 / 255, green: 164 / 255, blue: 1, alpha: 1)
-        }
-    }
-}
-
-// MARK: - Small reusable views
-
-final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-/// Rounded, animated progress bar drawn by hand so the accent stays lavender.
-final class ProgressBarView: NSView {
-    @objc dynamic var progress: CGFloat = 0 {
-        didSet {
-            let clamped = min(max(progress, 0), 1)
-            if clamped != progress { progress = clamped }
-            needsDisplay = true
-        }
-    }
-
-    override class func defaultAnimation(forKey key: String) -> Any? {
-        if key == "progress" { return CABasicAnimation() }
-        return super.defaultAnimation(forKey: key)
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2
-        let track = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        Palette.raised.setFill()
-        track.fill()
-
-        let width = bounds.width * min(max(progress, 0), 1)
-        if width > 0.5 {
-            let fillRect = NSRect(x: 0, y: 0, width: max(width, bounds.height), height: bounds.height)
-            let fill = NSBezierPath(roundedRect: fillRect.intersection(bounds), xRadius: radius, yRadius: radius)
-            Palette.accent.setFill()
-            fill.fill()
-        }
-    }
-}
-
-/// Opaque privacy cover shown when switching apps or after inactivity.
-final class CoverView: NSView {
-    var onClick: (() -> Void)?
+/// A one-line password input that owns its own bytes. It is not a text view, so
+/// there is no undo stack, spell checker, autocomplete, services menu or drag
+/// and drop that could see the text. Secure Event Input is on while focused.
+final class SecretInput: NSView, NSTextInputClient {
+    private(set) var bytes: [UInt8] = []
+    var masked = true { didSet { needsDisplay = true } }
+    var allowsPaste = false
+    var placeholder = "" { didSet { needsDisplay = true } }
+    var onChange: (() -> Void)?
+    var onSubmit: (() -> Void)?
+    var onMessage: ((String) -> Void)?
+    private var deadKey = "" // pending accent, e.g. ' on US International
+    private var secureInput = false
 
     override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 40) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
+
+    func clear() {
+        wipe(&bytes)
+        deadKey = ""
+        changed()
+    }
+
+    private func changed() {
+        needsDisplay = true
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        onChange?()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
-        Palette.background.setFill()
-        bounds.fill()
+        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        NSColor.textBackgroundColor.setFill()
+        box.fill()
+        NSColor.separatorColor.setStroke()
+        box.stroke()
+
+        let empty = bytes.isEmpty && deadKey.isEmpty
+        let shown = empty ? placeholder
+            : (masked ? String(repeating: "•", count: bytes.count) : String(decoding: bytes, as: UTF8.self)) + deadKey
+        let font = empty ? NSFont.systemFont(ofSize: 14) : NSFont.monospacedSystemFont(ofSize: 17, weight: .regular)
+        let text = NSAttributedString(string: shown, attributes: [
+            .font: font, .foregroundColor: empty ? NSColor.secondaryLabelColor : NSColor.labelColor
+        ])
+        let size = text.size()
+        let room = bounds.width - 24
+        NSBezierPath(rect: bounds.insetBy(dx: 10, dy: 0)).addClip()
+        // Long input scrolls so the end stays in view.
+        text.draw(at: NSPoint(x: 12 - max(0, size.width - room), y: (bounds.height - size.height) / 2))
     }
 
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
+    // MARK: Focus
+
+    private func setSecureInput(_ on: Bool) {
+        guard on != secureInput else { return }
+        secureInput = on
+        if on { EnableSecureEventInput() } else { DisableSecureEventInput() }
     }
-}
 
-// MARK: - Builders
-
-func makeLabel(
-    _ text: String,
-    size: CGFloat = 13,
-    weight: NSFont.Weight = .regular,
-    color: NSColor = Palette.text,
-    mono: Bool = false,
-    wrap: Bool = false,
-    alignment: NSTextAlignment = .left
-) -> NSTextField {
-    let field = NSTextField(wrappingLabelWithString: wrap ? text : text)
-    field.translatesAutoresizingMaskIntoConstraints = false
-    field.font = mono
-        ? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
-        : NSFont.systemFont(ofSize: size, weight: weight)
-    field.textColor = color
-    field.alignment = alignment
-    field.isSelectable = false
-    field.isEditable = false
-    field.drawsBackground = false
-    field.isBezeled = false
-    if wrap {
-        field.maximumNumberOfLines = 0
-        field.lineBreakMode = .byWordWrapping
-        field.cell?.wraps = true
-        field.cell?.isScrollable = false
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    } else {
-        field.maximumNumberOfLines = 1
-        field.lineBreakMode = .byTruncatingTail
-        field.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    override func becomeFirstResponder() -> Bool {
+        setSecureInput(true)
+        needsDisplay = true
+        return true
     }
-    return field
-}
 
-func makeButton(
-    _ title: String,
-    target: AnyObject?,
-    action: Selector,
-    primary: Bool = false,
-    small: Bool = false
-) -> NSButton {
-    let button = NSButton(title: title, target: target, action: action)
-    button.translatesAutoresizingMaskIntoConstraints = false
-    button.bezelStyle = .rounded
-    button.controlSize = small ? .small : .regular
-    button.font = NSFont.systemFont(ofSize: small ? 11.5 : 13, weight: primary ? .semibold : .regular)
-    if primary {
-        button.bezelColor = Palette.accent
-        button.contentTintColor = NSColor(srgbRed: 0.09, green: 0.07, blue: 0.18, alpha: 1)
+    override func resignFirstResponder() -> Bool {
+        setSecureInput(false)
+        deadKey = ""
+        needsDisplay = true
+        return true
     }
-    button.setContentHuggingPriority(.required, for: .horizontal)
-    return button
-}
 
-func makeCheck(
-    _ title: String,
-    target: AnyObject?,
-    action: Selector,
-    state: Bool = false
-) -> NSButton {
-    let check = NSButton(checkboxWithTitle: title, target: target, action: action)
-    check.translatesAutoresizingMaskIntoConstraints = false
-    check.controlSize = .regular
-    check.font = NSFont.systemFont(ofSize: 12)
-    check.state = state ? .on : .off
-    check.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    return check
-}
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
 
-func makeStack(
-    _ views: [NSView],
-    vertical: Bool,
-    spacing: CGFloat = 8,
-    alignment: NSLayoutConstraint.Attribute? = nil
-) -> NSStackView {
-    let stack = NSStackView(views: views)
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    stack.orientation = vertical ? .vertical : .horizontal
-    stack.alignment = alignment ?? (vertical ? .leading : .centerY)
-    stack.spacing = spacing
-    return stack
-}
+    // MARK: Keys
 
-func makeSpacer() -> NSView {
-    let view = NSView()
-    view.translatesAutoresizingMaskIntoConstraints = false
-    view.setContentHuggingPriority(.init(1), for: .horizontal)
-    view.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-    return view
-}
+    override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
 
-func pinWidth(_ view: NSView, to other: NSView, inset: CGFloat = 0) {
-    view.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-        view.leadingAnchor.constraint(equalTo: other.leadingAnchor, constant: inset),
-        view.trailingAnchor.constraint(equalTo: other.trailingAnchor, constant: -inset)
-    ])
-}
-
-@discardableResult
-func addArranged(_ view: NSView, to stack: NSStackView, fullWidth: Bool = false) -> NSView {
-    stack.addArrangedSubview(view)
-    if fullWidth {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        deadKey = ""
+        let ascii = text.utf8.filter { $0 >= 32 && $0 <= 126 }
+        if ascii.count != text.utf8.count { onMessage?("Only ASCII letters, numbers, symbols and spaces can be typed.") }
+        bytes.append(contentsOf: ascii.prefix(max(0, CustomPassword.maxLength + 1 - bytes.count)))
+        changed()
     }
-    return view
+
+    override func doCommand(by selector: Selector) {
+        switch selector {
+        case #selector(insertNewline(_:)): onSubmit?()
+        case #selector(deleteBackward(_:)):
+            if !bytes.isEmpty { bytes[bytes.count - 1] = 0; bytes.removeLast(); changed() }
+        case #selector(deleteWordBackward(_:)), #selector(deleteToBeginningOfLine(_:)): clear()
+        case #selector(insertTab(_:)): window?.selectNextKeyView(self)
+        case #selector(insertBacktab(_:)): window?.selectPreviousKeyView(self)
+        default: break
+        }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard allowsPaste else {
+            onMessage?("Pasting is off while you practise. Type it.")
+            return
+        }
+        if let text = NSPasteboard.general.string(forType: .string) {
+            insertText(text.trimmingCharacters(in: .newlines), replacementRange: NSRange())
+        }
+    }
+
+    // MARK: NSTextInputClient (dead keys)
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        deadKey = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        needsDisplay = true
+    }
+    func unmarkText() { deadKey = "" }
+    func hasMarkedText() -> Bool { !deadKey.isEmpty }
+    func markedRange() -> NSRange { NSRange(location: deadKey.isEmpty ? NSNotFound : 0, length: (deadKey as NSString).length) }
+    func selectedRange() -> NSRange { NSRange(location: 0, length: 0) }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        window?.convertToScreen(convert(bounds, to: nil)) ?? .zero
+    }
+    func characterIndex(for point: NSPoint) -> Int { 0 }
+
+    // MARK: Accessibility: the count, never the text
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+    override func accessibilityValue() -> Any? { "\(bytes.count) characters typed" }
+}
+
+/// Draws the password in chunks. It draws pixels only, so neither VoiceOver nor
+/// selection can read it; hidden chunks are never drawn at all.
+final class SecretDisplay: NSView {
+    private var secret: [UInt8] = []
+    private var chunks: [Range<Int>] = []
+    private var hiddenCount = 0
+
+    var accessibilityText = "" { didSet { needsDisplay = true } }
+
+    func show(_ secret: [UInt8], chunks: [Range<Int>], hidden: Int) {
+        wipe(&self.secret)
+        self.secret = secret
+        self.chunks = chunks
+        self.hiddenCount = hidden
+        needsDisplay = true
+        invalidateIntrinsicContentSize()
+    }
+
+    func clear() {
+        show([], chunks: [], hidden: 0)
+    }
+
+    /// What is currently on screen, spelled out for an explicit VoiceOver request.
+    var spokenVisibleText: String {
+        chunks.prefix(max(0, chunks.count - hiddenCount)).flatMap { secret[$0] }.map { byte -> String in
+            let c = Character(UnicodeScalar(byte))
+            if c.isUppercase { return "capital \(c)" }
+            return c == " " ? "space" : String(c)
+        }.joined(separator: ", ")
+    }
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: max(76, layoutChunks(width: 512, draw: false) + 24))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+        let height = layoutChunks(width: bounds.width, draw: false)
+        _ = layoutChunks(width: bounds.width, draw: true, top: (bounds.height - height) / 2)
+    }
+
+    /// Centred lines of chunks; returns the total height.
+    private func layoutChunks(width: CGFloat, draw: Bool, top: CGFloat = 0) -> CGFloat {
+        let font = NSFont.monospacedSystemFont(ofSize: 22, weight: .medium)
+        let cell = ("M" as NSString).size(withAttributes: [.font: font])
+        let gap = cell.width * 0.8
+        let room = width - 32
+        var lines: [[(Int, CGFloat)]] = [[]]
+        var used: CGFloat = 0
+        for (index, chunk) in chunks.enumerated() {
+            let w = CGFloat(chunk.count) * cell.width
+            if used > 0 && used + gap + w > room { lines.append([]); used = 0 }
+            used += (used > 0 ? gap : 0) + w
+            lines[lines.count - 1].append((index, w))
+        }
+        let lineHeight = cell.height + 8
+        if draw {
+            for (row, line) in lines.enumerated() {
+                let total = line.reduce(0) { $0 + $1.1 } + gap * CGFloat(max(0, line.count - 1))
+                var x = (width - total) / 2
+                for (index, w) in line {
+                    let isHidden = index >= chunks.count - hiddenCount
+                    let text = isHidden ? String(repeating: "·", count: chunks[index].count)
+                        : String(decoding: secret[chunks[index]], as: UTF8.self)
+                    (text as NSString).draw(at: NSPoint(x: x, y: top + CGFloat(row) * lineHeight), withAttributes: [
+                        .font: font,
+                        .foregroundColor: isHidden ? NSColor.tertiaryLabelColor : NSColor.labelColor
+                    ])
+                    x += w + gap
+                }
+            }
+        }
+        return CGFloat(lines.count) * lineHeight
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityValue() -> Any? { accessibilityText }
 }
