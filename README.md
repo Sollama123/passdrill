@@ -2,9 +2,9 @@
 
 A macOS app for learning a password by heart. Make one (or bring your own), type it while the hints fade, recall it from memory, and Passdrill forgets it. Offline and sandboxed. It is not a password manager.
 
-[Website](https://sollama123.github.io/passdrill/) · [Releases](https://github.com/Sollama123/passdrill/releases) · [Changelog](CHANGELOG.md)
+[Website](https://macforgehq.github.io/passdrill/) · [Releases](https://github.com/macforgehq/passdrill/releases) · [Changelog](CHANGELOG.md)
 
-This branch of the code is 2.0. The latest stable download is [1.1.2](https://github.com/Sollama123/passdrill/releases/tag/v1.1.2), which looks and works differently.
+This branch of the code is 2.0. The latest stable download is [1.1.2](https://github.com/macforgehq/passdrill/releases/tag/v1.1.2), which looks and works differently.
 
 ## The drill
 

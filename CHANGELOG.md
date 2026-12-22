@@ -27,4 +27,4 @@ Your length, character types, symbol set, clipboard and idle-hide settings carry
 
 ## 1.1.2 and earlier
 
-See the [releases](https://github.com/Sollama123/passdrill/releases) and [RECOVERY_REPORT.md](RECOVERY_REPORT.md).
+See the [releases](https://github.com/macforgehq/passdrill/releases) and [RECOVERY_REPORT.md](RECOVERY_REPORT.md).
