@@ -43,6 +43,8 @@ if [ -e "$APP_DIR" ]; then
 fi
 
 ditto "$APP_SRC" "$APP_DIR"
+# Leave one copy, so Spotlight does not list Passdrill twice.
+rm -rf "$APP_SRC"
 
 echo ""
 echo "=========================================="

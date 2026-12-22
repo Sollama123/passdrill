@@ -19,28 +19,22 @@ mkdir -p "$BUILD_DIR"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-echo "Compiling Passdrill..."
-MACOSX_DEPLOYMENT_TARGET=12.0 \
-xcrun swiftc \
-  -O \
-  -swift-version 5 \
-  -framework Cocoa \
-  -framework Security \
-  "$NATIVE_DIR/PasswordPolicy.swift" \
-  "$NATIVE_DIR/PasswordGenerator.swift" \
-  "$NATIVE_DIR/TrainingEngine.swift" \
-  "$NATIVE_DIR/Settings.swift" \
-  "$NATIVE_DIR/Views.swift" \
-  "$NATIVE_DIR/main.swift" \
-  -o "$APP/Contents/MacOS/Passdrill"
+echo "Compiling Passdrill (Apple silicon and Intel)..."
+for arch in arm64 x86_64; do
+  xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos12.0" \
+    "$NATIVE_DIR"/*.swift -o "$BUILD_DIR/Passdrill-$arch"
+done
+xcrun lipo -create "$BUILD_DIR/Passdrill-arm64" "$BUILD_DIR/Passdrill-x86_64" \
+  -output "$APP/Contents/MacOS/Passdrill"
 
 cp "$NATIVE_DIR/Info.plist" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "Signing Passdrill (ad-hoc, sandbox entitlement only)..."
+echo "Signing Passdrill (ad-hoc, hardened runtime, sandbox entitlement only)..."
 codesign \
   --force \
   --sign - \
+  --options runtime \
   --entitlements "$NATIVE_DIR/Passdrill.entitlements" \
   "$APP"
 
