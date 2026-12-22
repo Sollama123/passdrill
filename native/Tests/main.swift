@@ -154,6 +154,7 @@ func type(_ bytes: [UInt8], into view: SecretInput) {
 check("window is private", ui.window.sharingType == .none && !ui.window.isRestorable && ui.window.title == "Passdrill")
 check("a password is ready at launch", !ui.secret.isEmpty)
 func allControls(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + allControls($0) } }
+check("a passphrase is drawn without extra gaps", allControls(ui.window.contentView!).compactMap { $0 as? SecretDisplay }.contains { !$0.gaps })
 let modes = allControls(ui.window.contentView!).compactMap { $0 as? NSSegmentedControl }[0]
 func select(_ mode: Int) { modes.selectedSegment = mode; modes.sendAction(modes.action, to: modes.target) }
 select(1)
@@ -161,6 +162,8 @@ let lengthSlider = allControls(ui.window.contentView!).compactMap { $0 as? NSSli
 lengthSlider.integerValue = 64
 lengthSlider.sendAction(lengthSlider.action, to: lengthSlider.target)
 check("random mode makes the chosen length", ui.secret.count == 64)
+func displays() -> [SecretDisplay] { allControls(ui.window.contentView!).compactMap { $0 as? SecretDisplay } }
+check("random characters are drawn in spaced parts", displays().contains { $0.gaps && $0.spokenVisibleText.count > 64 })
 shot("1b-random")
 func fits() -> Bool {
     ui.window.contentView!.layoutSubtreeIfNeeded()

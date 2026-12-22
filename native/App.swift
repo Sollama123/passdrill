@@ -27,6 +27,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     // Secret state. Never written anywhere.
     private(set) var secret: [UInt8] = []
     private var chunks: [Range<Int>] = []
+    private var isPhrase = false
     private(set) var engine: TrainingEngine?
     private var peeking = false
     private var copied = false // may already be set on a site, so ask before replacing it
@@ -395,8 +396,9 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 secret = try PasswordGenerator.generate(settings.policy)
                 bits = settings.policy.entropyBits
             }
-            chunks = TrainingEngine.chunks(secret, isPhrase: settings.mode == .passphrase)
-            preview.show(secret, chunks: chunks, hidden: 0)
+            isPhrase = settings.mode == .passphrase
+            chunks = TrainingEngine.chunks(secret, isPhrase: isPhrase)
+            preview.show(secret, chunks: chunks, hidden: 0, gaps: !isPhrase)
             strengthLabel.stringValue = "\(Strength.label(bits: bits)) · about \(Int(bits)) bits"
         } catch {
             strengthLabel.stringValue = ""
@@ -430,8 +432,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             wipe(&secret)
             secret = ownInput.bytes
             ownInput.clear()
-            let separators = secret.filter { " -_.".utf8.contains($0) }.count
-            chunks = TrainingEngine.chunks(secret, isPhrase: separators >= 2)
+            isPhrase = secret.filter { " -_.".utf8.contains($0) }.count >= 2
+            chunks = TrainingEngine.chunks(secret, isPhrase: isPhrase)
         }
         guard !secret.isEmpty else { return }
         preview.clear()
@@ -450,7 +452,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         switch engine.stage {
         case .copy:
             stageTitle.stringValue = "1. Copy it"
-            stageHint.stringValue = "Type it part by part. Don’t type the gaps. \(TrainingEngine.copyGoal - engine.streak) to go."
+            stageHint.stringValue = (isPhrase ? "Type it exactly as shown." : "Type it part by part. Don’t type the gaps.")
+                + " \(TrainingEngine.copyGoal - engine.streak) to go."
         case .fade:
             stageTitle.stringValue = "2. Fill the gaps"
             stageHint.stringValue = "Type the whole password. The dotted parts come from memory."
@@ -468,7 +471,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         progress.maxValue = Double(engine.totalSteps)
         progress.doubleValue = Double(engine.stepsDone)
 
-        practiceDisplay.show(secret, chunks: chunks, hidden: peeking ? 0 : engine.hiddenChunks)
+        practiceDisplay.show(secret, chunks: chunks, hidden: peeking ? 0 : engine.hiddenChunks, gaps: !isPhrase)
         practiceDisplay.accessibilityText = engine.hiddenChunks == 0 || peeking
             ? "Password shown, not read aloud. Press Command I to hear it spelled."
             : "\(engine.hiddenChunks) of \(chunks.count) parts hidden."

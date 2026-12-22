@@ -142,14 +142,17 @@ final class SecretDisplay: NSView {
     private var secret: [UInt8] = []
     private var chunks: [Range<Int>] = []
     private var hiddenCount = 0
+    /// Off for phrases: beside a real separator, a gap reads as a space to type.
+    private(set) var gaps = true
 
     var accessibilityText = "" { didSet { needsDisplay = true } }
 
-    func show(_ secret: [UInt8], chunks: [Range<Int>], hidden: Int) {
+    func show(_ secret: [UInt8], chunks: [Range<Int>], hidden: Int, gaps: Bool = true) {
         wipe(&self.secret)
         self.secret = secret
         self.chunks = chunks
         self.hiddenCount = hidden
+        self.gaps = gaps
         needsDisplay = true
         invalidateIntrinsicContentSize()
     }
@@ -183,7 +186,7 @@ final class SecretDisplay: NSView {
     private func layoutChunks(width: CGFloat, draw: Bool, top: CGFloat = 0) -> CGFloat {
         let font = NSFont.monospacedSystemFont(ofSize: 22, weight: .medium)
         let cell = ("M" as NSString).size(withAttributes: [.font: font])
-        let gap = cell.width * 0.8
+        let gap = gaps ? cell.width * 0.8 : 0
         let room = width - 32
         var lines: [[(Int, CGFloat)]] = [[]]
         var used: CGFloat = 0
