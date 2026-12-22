@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm64 hosted runners were not picking the job up
     steps:
       - uses: actions/checkout@v4
       - run: bash native/test.sh
