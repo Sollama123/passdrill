@@ -110,6 +110,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         window.center()
         window.setFrameAutosaveName("PassdrillWindow")
         window.makeKeyAndOrderFront(nil)
+        if settings.mode == .own { window.makeFirstResponder(ownInput) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -130,7 +131,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         if engine?.stage == .wait {
             if Date() >= pauseEnd {
-                engine?.endPause()
+                endPause()
                 lastActivity = Date()
                 refreshPractice()
                 announce("Pause over. Type the password from memory.")
@@ -138,6 +139,12 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 refreshPause()
             }
         }
+    }
+
+    /// The hidden field keeps focus during the pause, so drop anything typed into it.
+    func endPause() {
+        input.clear()
+        engine?.endPause()
     }
 
     // MARK: Window and views
@@ -682,8 +689,8 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         switch item.action {
         case #selector(setClipboardTimeout(_:)): item.state = item.tag == settings.clipboardTimeout ? .on : .off
         case #selector(setAutoHide(_:)): item.state = item.tag == settings.autoHideSeconds ? .on : .off
-        case #selector(copyPassword): return !secret.isEmpty && (engine == nil || engine?.stage == .copy)
-        case #selector(peek): return engine != nil && engine?.stage != .copy && engine?.stage != .wait
+        case #selector(copyPassword): return cover.isHidden && !secret.isEmpty && (engine == nil || engine?.stage == .copy)
+        case #selector(peek): return cover.isHidden && engine != nil && engine?.stage != .copy && engine?.stage != .wait
         default: break
         }
         return true
