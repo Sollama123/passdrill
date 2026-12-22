@@ -234,7 +234,12 @@ check("typing during the pause is dropped", ui.input.bytes.isEmpty && ui.engine?
 (ui.window.contentView!.subviews.last as! CoverView).onDismiss?()
 ui.skipPause()
 check("finishing forgets everything", ui.secret.isEmpty && ui.engine == nil && ui.input.bytes.isEmpty)
+check("a skipped delayed check is not called known", ui.doneTitle.stringValue == "Learned, not yet checked.")
 shot("5-done")
+ui.hideContent()
+let stopItem = ui.makeMenu().items[1].submenu!.items.last!
+_ = NSApp.sendAction(stopItem.action!, to: stopItem.target, from: stopItem)
+check("stop and forget never leaves focus under the cover", ui.window.contentView!.subviews.last!.isHidden)
 
 print("\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

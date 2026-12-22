@@ -83,6 +83,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     // Done screen
     private var doneScreen: NSStackView!
+    private(set) var doneTitle: NSTextField!
     private var doneStats: NSTextField!
     private var doneButton: NSButton!
 
@@ -303,11 +304,12 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     }
 
     private func buildDone() {
+        doneTitle = label("", size: 26, weight: .bold)
         doneStats = label("")
         doneButton = button("Learn another", #selector(forgetPressed))
         doneButton.keyEquivalent = "\r"
         doneScreen = column([
-            label("You know it.", size: 26, weight: .bold),
+            doneTitle,
             doneStats,
             label("Passdrill has forgotten the password.", weight: .semibold),
             label("Memory fades fastest at first. Use it again later today, tomorrow, in three days and in a week. "
@@ -550,6 +552,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let mistakes = "\(engine.mistakes) mistake\(engine.mistakes == 1 ? "" : "s")"
         doneStats.stringValue = "\(attempts), \(mistakes). "
             + (engine.delayedCheckPassed ? "You recalled it after a pause." : "You skipped the check after the pause.")
+        doneTitle.stringValue = engine.delayedCheckPassed ? "You know it." : "Learned, not yet checked."
         forget()
         show(doneScreen)
         window.makeFirstResponder(doneButton)
@@ -570,6 +573,7 @@ final class PassdrillApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     }
 
     @objc private func forgetPressed() {
+        revealContent() // nothing left to hide, and focus must not go under the cover
         forget()
         ownInput.clear()
         show(setupScreen)
