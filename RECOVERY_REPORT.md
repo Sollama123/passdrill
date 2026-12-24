@@ -104,7 +104,7 @@ pending; tests not run; repo not created; macOS install not performed.
 - Packaged `~/Desktop/passdrill.zip` with `app.html`, `version.json`, and this report
   (no secrets; the transcript itself is not included).
 - Opened the folder in Finder.
-- Created and pushed a GitHub repository `macforgehq/passdrill` (public) at the user's
+- Created and pushed a GitHub repository `macshed/passdrill` (public) at the user's
   request, with these three files only.
 
 ## Build instructions
@@ -442,7 +442,7 @@ source changed in this upgrade.
   release links, updated structure/test notes and the new checksum. `version.json`
   now carries the release-notes URL, SHA-256, byte size and platform note.
 - **First real downloadable release:** the GitHub release
-  [`v1.1.2`](https://github.com/macforgehq/passdrill/releases/tag/v1.1.2) now
+  [`v1.1.2`](https://github.com/macshed/passdrill/releases/tag/v1.1.2) now
   carries:
   - `Passdrill.zip` — 265,935 bytes, SHA-256
     `5d9523cf160a99248a7845533a37a8df5b49ffad966fa0c833a765c6f28da16f`.
